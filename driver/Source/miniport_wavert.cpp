@@ -67,7 +67,7 @@ static PCFILTER_DESCRIPTOR g_RenderWaveFilter = {
     0, nullptr,
     sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_RenderWavePins), g_RenderWavePins,
     0, 0, nullptr,
-    sizeof(PCCONNECTION_DESCRIPTOR), SIZEOF_ARRAY(g_WaveConnections), g_WaveConnections,
+    SIZEOF_ARRAY(g_WaveConnections), g_WaveConnections,
     0, nullptr
 };
 
@@ -75,7 +75,7 @@ static PCFILTER_DESCRIPTOR g_CaptureWaveFilter = {
     0, nullptr,
     sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_CaptureWavePins), g_CaptureWavePins,
     0, 0, nullptr,
-    sizeof(PCCONNECTION_DESCRIPTOR), SIZEOF_ARRAY(g_WaveConnections), g_WaveConnections,
+    SIZEOF_ARRAY(g_WaveConnections), g_WaveConnections,
     0, nullptr
 };
 

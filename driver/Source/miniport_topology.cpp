@@ -45,7 +45,7 @@ static PCFILTER_DESCRIPTOR g_RenderTopoFilter = {
     0, nullptr,
     sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_RenderTopoPins), g_RenderTopoPins,
     0, 0, nullptr,
-    sizeof(PCCONNECTION_DESCRIPTOR), SIZEOF_ARRAY(g_TopoConnections), g_TopoConnections,
+    SIZEOF_ARRAY(g_TopoConnections), g_TopoConnections,
     0, nullptr
 };
 
@@ -53,7 +53,7 @@ static PCFILTER_DESCRIPTOR g_CaptureTopoFilter = {
     0, nullptr,
     sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_CaptureTopoPins), g_CaptureTopoPins,
     0, 0, nullptr,
-    sizeof(PCCONNECTION_DESCRIPTOR), SIZEOF_ARRAY(g_TopoConnections), g_TopoConnections,
+    SIZEOF_ARRAY(g_TopoConnections), g_TopoConnections,
     0, nullptr
 };
 

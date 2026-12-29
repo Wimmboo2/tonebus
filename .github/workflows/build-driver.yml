@@ -24,7 +24,15 @@ jobs:
       - name: Setup NuGet CLI
         uses: NuGet/setup-nuget@v2
 
+      - name: Cache WDK and Windows SDK NuGet packages
+        id: wdk-cache
+        uses: actions/cache@v4
+        with:
+          path: driver/packages
+          key: wdk-sdk-x64-v1
+
       - name: Restore WDK and Windows SDK NuGet packages
+        if: steps.wdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "driver\packages" | Out-Null
