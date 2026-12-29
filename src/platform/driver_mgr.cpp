@@ -14,7 +14,10 @@
 #define _WIN32_WINNT 0x0601
 #endif
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #endif
 
 namespace tonebus::driver_mgr {
@@ -107,13 +110,6 @@ std::wstring utf8ToWide(const std::string& s) {
     return w;
 }
 
-std::string trimAscii(std::string s) {
-    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
-    size_t i = 0;
-    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
-    return s.substr(i);
-}
-
 std::filesystem::path findInstallerExe(const std::string& exeDir) {
     std::error_code ec;
     const std::filesystem::path base(exeDir);
@@ -134,52 +130,6 @@ std::filesystem::path findDriverInf(const std::string& exeDir) {
     return {};
 }
 
-bool runHiddenCapture(const std::wstring& cmdLine, DWORD timeoutMs, DWORD& outExitCode, std::string& outStdout) {
-    outExitCode = static_cast<DWORD>(-1);
-    outStdout.clear();
-
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-
-    HANDLE readPipe = nullptr;
-    HANDLE writePipe = nullptr;
-    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) return false;
-    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    si.hStdOutput = writePipe;
-    si.hStdError = writePipe;
-
-    PROCESS_INFORMATION pi{};
-    std::wstring mutCmd = cmdLine;
-    const BOOL ok = CreateProcessW(nullptr, mutCmd.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-    CloseHandle(writePipe);
-    if (!ok) {
-        CloseHandle(readPipe);
-        return false;
-    }
-
-    char buf[512];
-    DWORD read = 0;
-    while (ReadFile(readPipe, buf, sizeof(buf) - 1, &read, nullptr) && read > 0) {
-        buf[read] = '\0';
-        outStdout += buf;
-        if (outStdout.size() > 8192) break;
-    }
-    CloseHandle(readPipe);
-
-    WaitForSingleObject(pi.hProcess, timeoutMs);
-    GetExitCodeProcess(pi.hProcess, &outExitCode);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
-}
-
 bool runElevatedAndWait(const std::filesystem::path& exe,
                         const std::wstring& params,
                         DWORD timeoutMs,
@@ -194,7 +144,7 @@ bool runElevatedAndWait(const std::filesystem::path& exe,
     sei.lpVerb = L"runas";
     sei.lpFile = wExe.c_str();
     sei.lpParameters = params.c_str();
-    sei.nShow = SW_HIDE;
+    sei.nShow = SW_SHOWNORMAL;
 
     if (!ShellExecuteExW(&sei)) {
         outError = "Elevation cancelled or installer blocked by Windows.";
@@ -221,19 +171,9 @@ bool runDriverAction(const std::string& exeDir,
     const auto inf = findDriverInf(exeDir);
 
     if (action == DriverAction::Status) {
-        if (installer.empty()) {
-            outMessage = "NOT_INSTALLED";
-            return false;
-        }
-        DWORD exitCode = 1;
-        std::string stdoutText;
-        const std::wstring cmd = L"\"" + utf8ToWide(installer.string()) + L"\" --status";
-        if (!runHiddenCapture(cmd, 8000, exitCode, stdoutText)) {
-            outMessage = "STATUS_UNKNOWN";
-            return false;
-        }
-        outMessage = trimAscii(stdoutText);
-        return (exitCode == 0);
+        // RealAudioEngine immediately re-scans WASAPI endpoints directly (no hidden subprocess).
+        outMessage = "ENDPOINT_SCAN";
+        return false;
     }
 
     if (action == DriverAction::Uninstall) {
@@ -332,7 +272,7 @@ bool launchFullPurge(const std::string& exeDir,
         sei.lpVerb = L"runas";
         sei.lpFile = wExe.c_str();
         sei.lpParameters = params.c_str();
-        sei.nShow = SW_HIDE;
+        sei.nShow = SW_SHOWNORMAL;
 
         if (!ShellExecuteExW(&sei)) {
             outMessage = "Uninstall cancelled (administrator permission declined).";
@@ -371,26 +311,44 @@ bool launchFullPurge(const std::string& exeDir,
 }
 
 void setLaunchAtStartup(bool enabled) {
-    HKEY hKey = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                      0, KEY_SET_VALUE, &hKey) != ERROR_SUCCESS) {
+    wchar_t startupDir[MAX_PATH * 4]{};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_STARTUP, nullptr, SHGFP_TYPE_CURRENT, startupDir))) {
+        return;
+    }
+    const std::filesystem::path lnkPath = std::filesystem::path(startupDir) / L"tonebus.lnk";
+
+    if (!enabled) {
+        std::error_code ec;
+        std::filesystem::remove(lnkPath, ec);
         return;
     }
 
-    if (enabled) {
-        wchar_t exePath[MAX_PATH * 4]{};
-        const DWORD len = GetModuleFileNameW(nullptr, exePath, static_cast<DWORD>(sizeof(exePath) / sizeof(exePath[0])));
-        if (len > 0) {
-            const std::wstring cmd = std::wstring(L"\"") + exePath + L"\" --tray";
-            RegSetValueExW(hKey, L"tonebus", 0, REG_SZ,
-                           reinterpret_cast<const BYTE*>(cmd.c_str()),
-                           static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
+    wchar_t exePath[MAX_PATH * 4]{};
+    const DWORD len = GetModuleFileNameW(nullptr, exePath, static_cast<DWORD>(sizeof(exePath) / sizeof(exePath[0])));
+    if (len == 0) return;
+    const std::filesystem::path exeDir = std::filesystem::path(exePath).parent_path();
+
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool shouldUninit = SUCCEEDED(coHr);
+
+    IShellLinkW* link = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_IShellLinkW, reinterpret_cast<void**>(&link))) && link) {
+        link->SetPath(exePath);
+        link->SetArguments(L"--tray");
+        link->SetWorkingDirectory(exeDir.c_str());
+        link->SetDescription(L"tonebus");
+
+        IPersistFile* pf = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&pf))) && pf) {
+            pf->Save(lnkPath.c_str(), TRUE);
+            pf->Release();
         }
-    } else {
-        RegDeleteValueW(hKey, L"tonebus");
+        link->Release();
     }
-    RegCloseKey(hKey);
+    if (shouldUninit) {
+        CoUninitialize();
+    }
 }
 
 #else

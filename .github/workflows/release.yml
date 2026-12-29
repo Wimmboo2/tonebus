@@ -140,9 +140,9 @@ jobs:
           )
 
           Write-Host "[MSVC link] tonebus.exe"
-          & link.exe /NOLOGO /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /OUT:build\tonebus.exe `
+          & link.exe /NOLOGO /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /CETCOMPAT /OUT:build\tonebus.exe `
             @appObjs @cachedObjs `
-            d3d11.lib dxgi.lib d3dcompiler.lib gdi32.lib dwmapi.lib ole32.lib uuid.lib comdlg32.lib shell32.lib advapi32.lib winmm.lib psapi.lib user32.lib
+            d3d11.lib dxgi.lib d3dcompiler.lib gdi32.lib dwmapi.lib ole32.lib uuid.lib comdlg32.lib shell32.lib winmm.lib psapi.lib user32.lib
           if ($LASTEXITCODE -ne 0) { throw "link tonebus.exe failed" }
 
           Write-Host "[MSVC cl/link] tonebus_driver_install.exe"
@@ -171,7 +171,11 @@ jobs:
               if i == 0:
                   low = raw.lower()
                   assert b'cmd.exe' not in low and 'cmd.exe'.encode('utf-16le').lower() not in low, 'cmd.exe found!'
+                  assert b'currentversion\\run' not in low and 'currentversion\\run'.encode('utf-16le').lower() not in low, 'CurrentVersion\\Run found!'
+                  assert b'createprocessw' not in low, 'CreateProcessW found!'
+                  assert b'regsetvalueexw' not in low, 'RegSetValueExW found!'
                   print('CMD_CHECK tonebus.exe: CLEAN')
+                  print('API_HYGIENE tonebus.exe: CLEAN')
           "@
           if ($LASTEXITCODE -ne 0) { throw "PE hygiene check failed" }
           & dumpbin.exe /dependents build\tonebus.exe

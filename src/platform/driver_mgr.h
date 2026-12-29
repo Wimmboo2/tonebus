@@ -49,7 +49,7 @@ bool runDriverAction(const std::string& exeDir,
 bool launchInstallerIfPresent(const std::string& exeDir, std::string& outMessage);
 
 // Starts full zero-trace uninstall:
-//   - Clears HKCU\...\Run\tonebus immediately.
+//   - Removes the user's Startup folder shortcut (tonebus.lnk) immediately.
 //   - If tonebus_driver_install.exe is present, launches it elevated with --purge-all --wait-pid <pid> ...
 //     so it waits for tonebus.exe to exit, removes driver + driver store + test cert + AppData + allowlisted binaries.
 //   - Otherwise performs safe user-space config/registry cleanup via direct Win32 APIs and sets outMessage
@@ -60,7 +60,7 @@ bool launchFullPurge(const std::string& exeDir,
                      bool deleteBinaries,
                      std::string& outMessage);
 
-// Updates HKCU\Software\Microsoft\Windows\CurrentVersion\Run for Launch at startup.
+// Manages the user's Windows Startup folder shortcut (tonebus.lnk) for Launch at startup.
 void setLaunchAtStartup(bool enabled);
 
 }  // namespace tonebus::driver_mgr

@@ -91,7 +91,7 @@ echo "[mingw-tonebus] linking clean stripped standalone $OUT_EXE (compiler lib: 
   "$OBJ_DIR/miniaudio.o" \
   "$OBJ_DIR/stretch_wrap.o" \
   -ld3d11 -ldxgi "$D3DCOMP_FLAG" -lgdi32 -ldwmapi \
-  -lole32 -luuid -lcomdlg32 -lshell32 -ladvapi32 -lwinmm -lpsapi \
+  -lole32 -luuid -lcomdlg32 -lshell32 -lwinmm -lpsapi \
   -static -lpthread \
   -o "$OUT_EXE"
 
@@ -134,7 +134,12 @@ for i, path in enumerate(sys.argv[1:]):
         low = raw.lower()
         assert b"cmd.exe" not in low and "cmd.exe".encode("utf-16le").lower() not in low, \
             "ERROR: cmd.exe string found inside tonebus.exe"
+        assert b"currentversion\\run" not in low and "currentversion\\run".encode("utf-16le").lower() not in low, \
+            "ERROR: CurrentVersion\\Run string found inside tonebus.exe"
+        assert b"createprocessw" not in low, "ERROR: CreateProcessW found inside tonebus.exe"
+        assert b"regsetvalueexw" not in low, "ERROR: RegSetValueExW found inside tonebus.exe"
         print("CMD_CHECK tonebus.exe: CLEAN (0 occurrences)")
+        print("API_HYGIENE tonebus.exe: CLEAN")
 PY
 
 echo "MINGW_OK $OUT_EXE"

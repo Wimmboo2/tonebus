@@ -34,6 +34,7 @@
 #include <setupapi.h>
 #include <cfgmgr32.h>
 #include <shellapi.h>
+#include <shlobj.h>
 
 namespace fs = std::filesystem;
 
@@ -383,6 +384,12 @@ void removeStartupRegistryKey() {
                       0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS) {
         RegDeleteValueW(hKey, L"tonebus");
         RegCloseKey(hKey);
+    }
+
+    wchar_t startupDir[MAX_PATH * 4]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_STARTUP, nullptr, SHGFP_TYPE_CURRENT, startupDir))) {
+        std::error_code ec;
+        fs::remove(fs::path(startupDir) / L"tonebus.lnk", ec);
     }
 }
 
