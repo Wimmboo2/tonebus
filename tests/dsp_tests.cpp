@@ -11,10 +11,13 @@
 
 #include "../src/core/config_store.h"
 #include "../src/core/eq_math.h"
+#include "../src/core/purge_safety.h"
 #include "../src/core/spsc_queue.h"
 #include "../src/engine/clip_loader.h"
 #include "../src/engine/dsp_chain.h"
 #include "../src/engine/soundboard_mixer.h"
+#include "../src/platform/driver_mgr.h"
+#include "../src/ui/embedded_fonts.h"
 
 namespace {
 
@@ -287,6 +290,84 @@ void testConfigStoreRoundTrip() {
     std::filesystem::remove_all(dir, ec);
 }
 
+bool hasValidFontMagic(const unsigned char* data, size_t size) {
+    if (!data || size < 4) return false;
+    const uint32_t tag = (static_cast<uint32_t>(data[0]) << 24) |
+                         (static_cast<uint32_t>(data[1]) << 16) |
+                         (static_cast<uint32_t>(data[2]) << 8)  |
+                         static_cast<uint32_t>(data[3]);
+    return (tag == 0x00010000u || tag == 0x4F54544Fu /*OTTO*/ || tag == 0x74727565u /*true*/);
+}
+
+void testEmbeddedFonts() {
+    check(tonebus::fonts_data::kInterRegularTtfSize > 100000 &&
+              hasValidFontMagic(tonebus::fonts_data::kInterRegularTtf, tonebus::fonts_data::kInterRegularTtfSize),
+          "Embedded Inter-Regular TTF present & valid header");
+    check(tonebus::fonts_data::kInterMediumTtfSize > 100000 &&
+              hasValidFontMagic(tonebus::fonts_data::kInterMediumTtf, tonebus::fonts_data::kInterMediumTtfSize),
+          "Embedded Inter-Medium TTF present & valid header");
+    check(tonebus::fonts_data::kJetBrainsMonoRegularTtfSize > 50000 &&
+              hasValidFontMagic(tonebus::fonts_data::kJetBrainsMonoRegularTtf, tonebus::fonts_data::kJetBrainsMonoRegularTtfSize),
+          "Embedded JetBrainsMono-Regular TTF present & valid header");
+}
+
+void testDriverEndpointClassification() {
+    using tonebus::driver_mgr::EndpointKind;
+    check(tonebus::driver_mgr::classifyEndpointName("Microphone (Tonebus - Voice Changer)") == EndpointKind::TonebusVirtual,
+          "Classifies Tonebus capture endpoint");
+    check(tonebus::driver_mgr::classifyEndpointName("Speakers (Tonebus Virtual Out)") == EndpointKind::TonebusVirtual,
+          "Classifies Tonebus render endpoint");
+    check(tonebus::driver_mgr::classifyEndpointName("Virtual Audio Driver by VirtualDrivers") == EndpointKind::OpenVirtualDriver,
+          "Classifies MIT Virtual Audio Driver");
+    check(tonebus::driver_mgr::classifyEndpointName("CABLE Input (VB-Audio Virtual Cable)") == EndpointKind::VbCable,
+          "Classifies VB-Cable Input");
+    check(tonebus::driver_mgr::classifyEndpointName("Realtek High Definition Audio") == EndpointKind::Standard,
+          "Classifies standard audio device");
+
+    // Priority check: Tonebus > OpenVirtualDriver > VbCable
+    const auto m1 = tonebus::driver_mgr::detectVirtualCable(
+        {"Realtek Speakers", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Tonebus Virtual Out)"},
+        {"USB Mic", "Microphone (Tonebus - Voice Changer)"});
+    check(m1.kind == EndpointKind::TonebusVirtual && m1.playbackIdx == 2 && m1.captureIdx == 1,
+          "detectVirtualCable prefers TonebusVirtual pair");
+
+    const auto m2 = tonebus::driver_mgr::detectVirtualCable(
+        {"Realtek Speakers", "CABLE Input (VB-Audio Virtual Cable)", "Virtual Audio Driver"},
+        {"USB Mic", "Virtual Mic Driver"});
+    check(m2.kind == EndpointKind::OpenVirtualDriver && m2.playbackIdx == 2 && m2.captureIdx == 1,
+          "detectVirtualCable falls back to OpenVirtualDriver before VB-Cable");
+
+    const auto m3 = tonebus::driver_mgr::detectVirtualCable(
+        {"Realtek Speakers", "CABLE Input (VB-Audio Virtual Cable)"},
+        {"USB Mic", "CABLE Output (VB-Audio Virtual Cable)"});
+    check(m3.kind == EndpointKind::VbCable && m3.playbackIdx == 1 && m3.captureIdx == 1,
+          "detectVirtualCable recognizes VB-Cable");
+}
+
+void testPurgeSafetyValidator() {
+    using namespace tonebus::purge_safety;
+    check(isSafeAppDataPurgePath("C:\\Users\\Alice\\AppData\\Roaming\\tonebus"),
+          "Accepts valid %APPDATA%\\tonebus path");
+    check(isSafeAppDataPurgePath("C:/Users/Alice/AppData/Roaming/tonebus/"),
+          "Accepts normalized forward-slash %APPDATA%\\tonebus path");
+    check(!isSafeAppDataPurgePath("C:\\"), "Rejects drive root C:\\");
+    check(!isSafeAppDataPurgePath("C:\\tonebus"), "Rejects shallow C:\\tonebus");
+    check(!isSafeAppDataPurgePath("C:\\Users\\Alice\\Desktop"), "Rejects Desktop folder");
+    check(!isSafeAppDataPurgePath("C:\\Users\\Alice\\Downloads"), "Rejects Downloads folder");
+    check(!isSafeAppDataPurgePath("C:\\Windows\\System32\\tonebus"), "Rejects Windows directory");
+    check(!isSafeAppDataPurgePath("C:\\Users\\Alice\\AppData\\Roaming\\..\\tonebus"), "Rejects path traversal ..");
+    check(!isSafeAppDataPurgePath("C:\\Users\\Alice\\Desktop\\tonebus"), "Rejects bare Desktop\\tonebus");
+
+    check(isAllowlistedAppBinary("tonebus.exe"), "Allowlists tonebus.exe");
+    check(isAllowlistedAppBinary("driver\\TonebusAudio.inf"), "Allowlists driver\\TonebusAudio.inf");
+    check(isAllowlistedAppBinary("driver/TonebusAudio.sys"), "Allowlists driver/TonebusAudio.sys");
+    check(isAllowlistedAppBinary("driver\\TonebusAudio.cat"), "Allowlists driver\\TonebusAudio.cat");
+    check(isAllowlistedAppBinary("driver\\TonebusAudioTest.cer"), "Allowlists driver\\TonebusAudioTest.cer");
+    check(!isAllowlistedAppBinary("notes.txt"), "Rejects non-allowlisted notes.txt");
+    check(!isAllowlistedAppBinary("../tonebus.exe"), "Rejects parent traversal ../tonebus.exe");
+    check(!isAllowlistedAppBinary("sub\\tonebus.exe"), "Rejects unexpected subfolder binary");
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +375,9 @@ int main() {
     testDspModules();
     testMixerAndDecoder();
     testConfigStoreRoundTrip();
+    testEmbeddedFonts();
+    testDriverEndpointClassification();
+    testPurgeSafetyValidator();
     if (g_failed == 0) {
         std::cout << "\nALL TESTS PASSED\n";
         return 0;

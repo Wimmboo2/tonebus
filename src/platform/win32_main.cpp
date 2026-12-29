@@ -28,9 +28,11 @@
 
 #include "../core/config_store.h"
 #include "../engine/audio_engine.h"
+#include "../engine/perf_bench.h"
 #include "../ui/app_ui.h"
 #include "../ui/theme.h"
 #include "driver_mgr.h"
+#include "resource.h"
 #include "win32_hotkeys.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -150,6 +152,11 @@ HICON createTonebusTrayIcon() {
 }
 
 void addTrayIcon(HWND hwnd) {
+    if (!g_trayIcon) {
+        g_trayIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+                                                   MAKEINTRESOURCEW(IDI_TONEBUS),
+                                                   IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
+    }
     if (!g_trayIcon) g_trayIcon = createTonebusTrayIcon();
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
@@ -412,12 +419,44 @@ LRESULT WINAPI wndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }  // namespace
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int) {
+    if (lpCmdLine && std::strstr(lpCmdLine, "--bench") != nullptr) {
+        const std::string report = tonebus::runPerformanceBenchmark();
+        bool wroteConsole = false;
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            FILE* fp = nullptr;
+            if (freopen_s(&fp, "CONOUT$", "w", stdout) == 0 && fp) {
+                std::fputs(report.c_str(), fp);
+                std::fflush(fp);
+                wroteConsole = true;
+            }
+            FreeConsole();
+        }
+        const std::string outPath = tonebus::ConfigStore::detectExeDir() + "\\tonebus_bench.txt";
+        if (FILE* f = std::fopen(outPath.c_str(), "wb")) {
+            std::fwrite(report.data(), 1, report.size(), f);
+            std::fclose(f);
+        }
+        if (!wroteConsole) {
+            const std::string msg = report + "\nSaved to: " + outPath;
+            MessageBoxA(nullptr, msg.c_str(), "tonebus Benchmark", MB_OK | MB_ICONINFORMATION);
+        }
+        return 0;
+    }
+
     enableDpiAwareness();
 
     const bool startInTray = (lpCmdLine && std::strstr(lpCmdLine, "--tray") != nullptr);
 
+    HICON appIconBig = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_TONEBUS),
+                                                     IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR));
+    HICON appIconSm  = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_TONEBUS),
+                                                     IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
+    if (!appIconBig) appIconBig = createTonebusTrayIcon();
+    if (!appIconSm)  appIconSm  = appIconBig;
+
     WNDCLASSEXW wc{sizeof(wc), CS_CLASSDC, wndProc, 0L, 0L, hInstance,
-                   nullptr, LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)), nullptr, nullptr, L"tonebus_win", nullptr};
+                   appIconBig, LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)),
+                   nullptr, nullptr, L"tonebus_win", appIconSm};
     RegisterClassExW(&wc);
 
     // Center window on primary monitor work area.
@@ -471,8 +510,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int) {
     const std::string exeDir = tonebus::ConfigStore::detectExeDir();
     tonebus::RealAudioEngine engine(
         {},
-        [exeDir](std::string& outMsg) {
-            return tonebus::driver_mgr::launchInstallerIfPresent(exeDir, outMsg);
+        [exeDir](const std::string& action, std::string& outMsg, bool& outOpenModal) {
+            tonebus::driver_mgr::DriverAction act = tonebus::driver_mgr::DriverAction::Install;
+            if (action == "repair") act = tonebus::driver_mgr::DriverAction::Repair;
+            else if (action == "uninstall") act = tonebus::driver_mgr::DriverAction::Uninstall;
+            else if (action == "status") act = tonebus::driver_mgr::DriverAction::Status;
+            return tonebus::driver_mgr::runDriverAction(exeDir, act, outMsg, outOpenModal);
         },
         [](bool enabled) {
             tonebus::driver_mgr::setLaunchAtStartup(enabled);
@@ -493,6 +536,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int) {
     cbs.onBeginDrag = []() { g_dragRequested = true; };
     cbs.onAddClip = []() { openAudioFilePicker(g_hwnd); };
     cbs.onHotkeyCaptureChanged = [](bool active) { g_hotkeyCapture = active; };
+    cbs.onRequestFullUninstall = [exeDir](bool deleteBinaries) {
+        if (!g_engine) return;
+        std::string err;
+        // Launch helper BEFORE stopping tonebus so if user declines UAC we keep running seamlessly.
+        // Helper waits on --wait-pid before touching any files or driver nodes.
+        if (tonebus::driver_mgr::launchFullPurge(exeDir, g_engine->configBaseDir(), deleteBinaries, err)) {
+            g_hotkeys.clear();
+            g_engine->shutdownForExit(true /*skipSave*/);
+            removeTrayIcon(g_hwnd);
+            g_running = false;
+        } else if (!err.empty()) {
+            MessageBoxA(g_hwnd, err.c_str(), "tonebus Uninstall", MB_OK | MB_ICONINFORMATION);
+        }
+    };
     ui.setWindowCallbacks(std::move(cbs));
 
     LARGE_INTEGER freq{}, last{};

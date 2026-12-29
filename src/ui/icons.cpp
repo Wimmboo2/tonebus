@@ -371,16 +371,11 @@ void drawPresetIcon(ImDrawList* dl,
         }
         case PresetIcon::PhoneHandset: {
             // Solid classic curved handset silhouette + thick sound arc
-            ImVec2 segs[6];
             const int n = 10;
             // Curved spine
             dl->PathClear();
             for (int i = 0; i <= n; ++i) {
                 const float u = static_cast<float>(i) / static_cast<float>(n);
-                const float a = kPi * 0.78f - u * kPi * 0.56f;
-                const float px = -0.05f + std::cos(a + 1.0f) * 0.72f;
-                const float py = 0.05f + std::sin(a + 1.0f) * 0.72f;
-                (void)segs;
                 dl->PathLineTo(pt(c, s, -0.52f + u * 1.04f, -0.42f + u * 0.90f + std::sin(u * kPi) * 0.32f));
             }
             dl->PathStroke(col, 0, t * 2.1f);

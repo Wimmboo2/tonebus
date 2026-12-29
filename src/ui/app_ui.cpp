@@ -1298,7 +1298,7 @@ void AppUI::renderAudioSetupView(const UiSnapshot& snap, float w, float h) {
     ly += 12.0f;
     widgets::drawTextLeft(dl, fonts_.uiSmall, 12.0f, ImVec2(base.x + pad, base.y + ly), colors::kTextMuted, "Virtual output");
     widgets::drawTextRight(dl, fonts_.monoSmall, 11.0f, ImVec2(base.x + pad + colW, base.y + ly + 6.0f),
-                           colors::kTextSecondary, snap.driver.virtualDeviceName.c_str());
+                           colors::kTextSecondary, snap.driver.virtualRenderName.c_str());
     ly += 52.0f;
 
     // Clock & Latency section
@@ -1338,51 +1338,67 @@ void AppUI::renderAudioSetupView(const UiSnapshot& snap, float w, float h) {
     const bool checking = (snap.driver.verifyTimer > 0.0f);
     const char* statusTxt = checking ? "Checking"
         : (snap.driver.state == DriverState::Ready ? "Ready"
-        : (snap.driver.usingFallback ? "Fallback active" : "Not installed"));
+        : (snap.driver.compatibleCableDetected ? "Compatible cable"
+        : (snap.driver.usingFallback ? "Fallback active" : "Not installed")));
     const ImU32 statusDot = checking ? colors::kTextSecondary
         : (snap.driver.state == DriverState::Ready ? colors::kCyan
-        : (snap.driver.usingFallback ? colors::kTextSecondary : colors::kCrimson));
+        : (snap.driver.compatibleCableDetected ? colors::kCyan
+        : (snap.driver.usingFallback ? colors::kTextSecondary : colors::kCrimson)));
     const ImVec2 stSz = widgets::measureText(fonts_.uiSmall, 11.0f, statusTxt);
     drawSectionRule(dl, fonts_, ImVec2(base.x + rx, base.y + ry), colW, "VIRTUAL DRIVER", statusTxt, colors::kTextSecondary, false);
     dl->AddCircleFilled(ImVec2(base.x + rx + colW - stSz.x - 10.0f, base.y + ry + 5.5f), 2.5f, statusDot, 10);
-    ry += 34.0f;
+    ry += 28.0f;
 
     widgets::drawTextLeft(dl, fonts_.uiMedium, 13.5f, ImVec2(base.x + rx, base.y + ry), colors::kTextPrimary, snap.driver.driverName.c_str());
-    ry += 20.0f;
-    char verBuf[96];
-    std::snprintf(verBuf, sizeof(verBuf), "Version %s  ·  %d kHz PCM  ·  %s",
+    ry += 18.0f;
+    char verBuf[128];
+    std::snprintf(verBuf, sizeof(verBuf), "Version %s  |  %d kHz PCM  |  %s",
                   snap.driver.version.c_str(),
                   snap.driver.sampleRateHz / 1000,
-                  snap.driver.state == DriverState::Ready ? "Active" : "Phase 3 stub");
-    widgets::drawTextLeft(dl, fonts_.uiSmall, 12.0f, ImVec2(base.x + rx, base.y + ry), colors::kTextMuted, verBuf);
-    ry += 20.0f;
+                  snap.driver.state == DriverState::Ready ? "Kernel ready"
+                  : (snap.driver.compatibleCableDetected && !snap.driver.compatibleCableLabel.empty()
+                         ? snap.driver.compatibleCableLabel.c_str()
+                         : "Fallback active"));
+    widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry), colors::kTextMuted, verBuf);
+    ry += 18.0f;
     if (snap.driver.audioError && !snap.driver.errorMessage.empty()) {
-        widgets::drawTextLeft(dl, fonts_.uiSmall, 12.0f, ImVec2(base.x + rx, base.y + ry), colors::kCrimson, snap.driver.errorMessage.c_str());
+        widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry), colors::kCrimson, snap.driver.errorMessage.c_str());
+        ry += 22.0f;
     } else {
-        widgets::drawTextLeft(dl, fonts_.uiSmall, 12.0f, ImVec2(base.x + rx, base.y + ry), colors::kTextSecondary,
-                              snap.driver.state == DriverState::Ready
-                                  ? "Select this device as your microphone in Discord, OBS, or Zoom."
-                                  : "Routing through Fallback Output until the kernel driver is installed.");
+        const std::string routeLine = "App routes to: " + snap.driver.virtualRenderName;
+        const std::string discordLine = "Select in Discord: " + snap.driver.virtualCaptureName;
+        dl->PushClipRect(ImVec2(base.x + rx, base.y + ry), ImVec2(base.x + rx + colW, base.y + ry + 18.0f), true);
+        widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry), colors::kTextSecondary, routeLine.c_str());
+        dl->PopClipRect();
+        ry += 16.0f;
+        dl->PushClipRect(ImVec2(base.x + rx, base.y + ry), ImVec2(base.x + rx + colW, base.y + ry + 18.0f), true);
+        widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry), colors::kTextSecondary, discordLine.c_str());
+        dl->PopClipRect();
+        ry += 24.0f;
     }
-    ry += 30.0f;
 
-    const float bw = std::floor((colW - 16.0f) / 3.0f);
+    const float bw = std::floor((colW - 24.0f) / 4.0f);
     ImGui::SetCursorPos(ImVec2(rx, ry));
-    if (widgets::actionButton("##drv_install", fonts_, "Install", ImVec2(bw, 32.0f), widgets::ButtonStyle::Neutral)) {
+    if (widgets::actionButton("##drv_install", fonts_, "Install", ImVec2(bw, 30.0f), widgets::ButtonStyle::Neutral)) {
         Command cmd; cmd.type = CommandType::SetDriverAction; cmd.id = "install";
         engine_.dispatch(cmd);
     }
-    ImGui::SetCursorPos(ImVec2(rx + bw + 8.0f, ry));
-    if (widgets::actionButton("##drv_repair", fonts_, "Repair", ImVec2(bw, 32.0f), widgets::ButtonStyle::Neutral)) {
+    ImGui::SetCursorPos(ImVec2(rx + (bw + 8.0f), ry));
+    if (widgets::actionButton("##drv_repair", fonts_, "Repair", ImVec2(bw, 30.0f), widgets::ButtonStyle::Neutral)) {
         Command cmd; cmd.type = CommandType::SetDriverAction; cmd.id = "repair";
         engine_.dispatch(cmd);
     }
     ImGui::SetCursorPos(ImVec2(rx + (bw + 8.0f) * 2.0f, ry));
-    if (widgets::actionButton("##drv_verify", fonts_, "Verify", ImVec2(colW - (bw + 8.0f) * 2.0f, 32.0f), widgets::ButtonStyle::Neutral)) {
+    if (widgets::actionButton("##drv_verify", fonts_, "Verify", ImVec2(bw, 30.0f), widgets::ButtonStyle::Neutral)) {
         Command cmd; cmd.type = CommandType::SetDriverAction; cmd.id = "verify";
         engine_.dispatch(cmd);
     }
-    ry += 50.0f;
+    ImGui::SetCursorPos(ImVec2(rx + (bw + 8.0f) * 3.0f, ry));
+    if (widgets::actionButton("##drv_uninstall", fonts_, "Uninstall", ImVec2(colW - (bw + 8.0f) * 3.0f, 30.0f), widgets::ButtonStyle::Neutral)) {
+        Command cmd; cmd.type = CommandType::SetDriverAction; cmd.id = "uninstall";
+        engine_.dispatch(cmd);
+    }
+    ry += 44.0f;
 
     widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry), colors::kTextSecondary, "Fallback Output");
     ry += 20.0f;
@@ -1394,31 +1410,41 @@ void AppUI::renderAudioSetupView(const UiSnapshot& snap, float w, float h) {
         Command cmd; cmd.type = CommandType::SetFallbackDevice; cmd.intVal = fbIdx;
         engine_.dispatch(cmd);
     }
-    ry += 62.0f;
+    ry += 50.0f;
 
     // Application section (clean flat rows with 1px hairlines)
     drawSectionRule(dl, fonts_, ImVec2(base.x + rx, base.y + ry), colW, "APPLICATION");
-    ry += 30.0f;
+    ry += 26.0f;
 
     auto prefRow = [&](const char* id, const char* title, const char* desc, bool val, const char* cmdKey, bool drawLine) {
-        widgets::drawTextLeft(dl, fonts_.uiRegular, 13.0f, ImVec2(base.x + rx, base.y + ry + 6.0f), colors::kTextPrimary, title);
-        widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry + 24.0f), colors::kTextMuted, desc);
+        widgets::drawTextLeft(dl, fonts_.uiRegular, 13.0f, ImVec2(base.x + rx, base.y + ry + 5.0f), colors::kTextPrimary, title);
+        widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry + 22.0f), colors::kTextMuted, desc);
         bool b = val;
-        ImGui::SetCursorPos(ImVec2(rx + colW - 32.0f, ry + 14.0f));
+        ImGui::SetCursorPos(ImVec2(rx + colW - 32.0f, ry + 13.0f));
         if (widgets::pillToggle(id, &b, colors::kCyan, 1.0f)) {
             Command cmd; cmd.type = CommandType::SetTrayOption; cmd.id = cmdKey; cmd.boolVal = b;
             engine_.dispatch(cmd);
         }
-        ry += 50.0f;
+        ry += 46.0f;
         if (drawLine) {
             drawHairlineH(dl, base.x + rx, base.x + rx + colW, base.y + ry, IM_COL32(0x1e, 0x1e, 0x1e, 0xff));
-            ry += 6.0f;
+            ry += 4.0f;
         }
     };
 
     prefRow("##pref_tray", "Minimize to system tray", "Keep audio routing active when window closes", snap.driver.startMinimizedToTray, "tray", true);
     prefRow("##pref_port", "Portable mode", "Store presets next to the executable instead of AppData", snap.driver.portableMode, "portable", true);
     prefRow("##pref_auto", "Launch at startup", "Start quietly in tray when signing in", snap.driver.autoStartWithOs, "autostart", false);
+
+    // Subtle 1px divider + restrained zero-trace uninstall row
+    drawHairlineH(dl, base.x + rx, base.x + rx + colW, base.y + ry + 4.0f, colors::kHairline);
+    ry += 14.0f;
+    widgets::drawTextLeft(dl, fonts_.uiRegular, 13.0f, ImVec2(base.x + rx, base.y + ry + 3.0f), colors::kTextPrimary, "Zero-trace removal");
+    widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry + 20.0f), colors::kTextMuted, "Removes driver, presets, registry & binaries");
+    ImGui::SetCursorPos(ImVec2(rx + colW - 128.0f, ry + 5.0f));
+    if (widgets::actionButton("##btn_uninstall_all", fonts_, "Uninstall tonebus", ImVec2(128.0f, 30.0f), widgets::ButtonStyle::DangerFlat)) {
+        showUninstallModal_ = true;
+    }
 
     ImGui::EndChild();
 }
@@ -1533,13 +1559,71 @@ void AppUI::renderModals(const UiSnapshot& snap) {
         ImGui::PushStyleColor(ImGuiCol_Text, colors::kTextSecondary);
         ImGui::PushTextWrapPos(p.x + 390.0f);
         ImGui::TextUnformatted(snap.driverModalMessage.empty()
-            ? "The kernel virtual audio driver ships in Phase 3. Select VB-Cable Input or another output under Fallback Output to route audio now."
+            ? "Download tonebus-driver-x64-testsigned.zip from GitHub Actions into driver\\ next to tonebus.exe, or select a signed virtual cable (MIT Virtual Audio Driver or VB-Cable) under Fallback Output."
             : snap.driverModalMessage.c_str());
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
         ImGui::SetCursorPos(ImVec2(328.0f, 128.0f));
         if (widgets::actionButton("##drv_ok", fonts_, "OK", ImVec2(80.0f, 32.0f), widgets::ButtonStyle::Neutral)) {
             ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+
+    // Full zero-trace uninstall confirmation modal
+    if (showUninstallModal_) {
+        ImGui::OpenPopup("Uninstall tonebus");
+        showUninstallModal_ = false;
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(436.0f, 246.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, colors::kChrome);
+    ImGui::PushStyleColor(ImGuiCol_Border, colors::kHairline);
+    if (ImGui::BeginPopupModal("Uninstall tonebus", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float innerW = 396.0f;
+
+        widgets::drawTextLeft(dl, fonts_.uiHeading, 15.5f, p, colors::kTextPrimary, "Uninstall tonebus");
+        widgets::drawTextLeft(dl, fonts_.uiSmall, 12.0f, ImVec2(p.x, p.y + 24.0f), colors::kTextSecondary,
+                              "This performs a full zero-trace removal of:");
+
+        const char* items[] = {
+            "1. Virtual audio driver, Driver Store package & test certificate",
+            "2. %APPDATA%\\tonebus\\ presets, soundboards & config.json",
+            "3. Launch at startup registry entry (HKCU\\...\\Run)"
+        };
+        float iy = p.y + 48.0f;
+        for (const char* line : items) {
+            widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(p.x + 6.0f, iy), colors::kTextMuted, line);
+            iy += 19.0f;
+        }
+
+        drawHairlineH(dl, p.x, p.x + innerW, iy + 8.0f, colors::kHairlineSubtle);
+        const float toggleY = iy + 22.0f;
+        widgets::drawTextLeft(dl, fonts_.uiRegular, 12.5f, ImVec2(p.x, toggleY + 1.0f), colors::kTextPrimary,
+                              "Also remove tonebus.exe and driver installer");
+        ImGui::SetCursorScreenPos(ImVec2(p.x + innerW - 32.0f, toggleY));
+        widgets::pillToggle("##uninst_del_bins", &uninstallDeleteBinaries_, colors::kCyan, 1.0f);
+
+        ImGui::SetCursorPos(ImVec2(246.0f, 196.0f));
+        if (widgets::actionButton("##uninst_cancel", fonts_, "Cancel", ImVec2(80.0f, 32.0f), widgets::ButtonStyle::Neutral)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SetCursorPos(ImVec2(334.0f, 196.0f));
+        if (widgets::actionButton("##uninst_confirm", fonts_, "Uninstall", ImVec2(82.0f, 32.0f), widgets::ButtonStyle::DangerFlat)) {
+            ImGui::CloseCurrentPopup();
+            if (windowCbs_.onRequestFullUninstall) {
+                windowCbs_.onRequestFullUninstall(uninstallDeleteBinaries_);
+            } else {
+                Command toast;
+                toast.type = CommandType::DismissDriverModal;
+                engine_.dispatch(toast);
+            }
         }
         ImGui::EndPopup();
     }

@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "embedded_fonts.h"
 
 #include <cstdio>
 #include <vector>
@@ -41,6 +42,26 @@ ImFont* loadFirstAvailable(ImGuiIO& io, const std::vector<const char*>& paths, f
     return nullptr;
 }
 
+ImFont* loadEmbeddedOrDisk(ImGuiIO& io,
+                          const unsigned char* data,
+                          std::size_t size,
+                          const std::vector<const char*>& fallbackPaths,
+                          float sizePx,
+                          bool mono) {
+    if (data && size > 0) {
+        ImFontConfig cfg;
+        cfg.OversampleH = 2;
+        cfg.OversampleV = 2;
+        cfg.PixelSnapH = true;
+        cfg.FontDataOwnedByAtlas = false;  // Static embedded array; never free()!
+        if (ImFont* f = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(data),
+                                                       static_cast<int>(size), sizePx, &cfg)) {
+            return f;
+        }
+    }
+    return loadFirstAvailable(io, fallbackPaths, sizePx, mono);
+}
+
 }  // namespace
 
 ThemeFonts ThemeFonts::load() {
@@ -51,40 +72,30 @@ ThemeFonts ThemeFonts::load() {
     const std::vector<const char*> regularPaths = {
         "assets/fonts/Inter-Regular.ttf",
         "../assets/fonts/Inter-Regular.ttf",
-        "/home/user/tonebus/assets/fonts/Inter-Regular.ttf",
-        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
-        "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
         "C:/Windows/Fonts/segoeui.ttf",
-        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     };
     const std::vector<const char*> mediumPaths = {
         "assets/fonts/Inter-Medium.ttf",
         "../assets/fonts/Inter-Medium.ttf",
-        "/home/user/tonebus/assets/fonts/Inter-Medium.ttf",
-        "/usr/share/fonts/truetype/inter/Inter-Medium.ttf",
-        "/usr/share/fonts/opentype/inter/Inter-Medium.otf",
         "C:/Windows/Fonts/segoeui.ttf",
-        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     };
     const std::vector<const char*> monoPaths = {
         "assets/fonts/JetBrainsMono-Regular.ttf",
         "../assets/fonts/JetBrainsMono-Regular.ttf",
-        "/home/user/tonebus/assets/fonts/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "C:/Windows/Fonts/consola.ttf"
+        "C:/Windows/Fonts/consola.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
     };
 
     ThemeFonts fonts;
-    fonts.uiRegular  = loadFirstAvailable(io, regularPaths, 13.5f, false);
-    fonts.uiMedium   = loadFirstAvailable(io, mediumPaths,  13.5f, false);
-    fonts.uiHeading  = loadFirstAvailable(io, mediumPaths,  16.0f, false);
-    fonts.uiSmall    = loadFirstAvailable(io, regularPaths, 12.0f, false);
-    fonts.uiSmallMed = loadFirstAvailable(io, mediumPaths,  11.5f, false);
-    fonts.mono       = loadFirstAvailable(io, monoPaths,    12.0f, true);
-    fonts.monoSmall  = loadFirstAvailable(io, monoPaths,    11.0f, true);
+    fonts.uiRegular  = loadEmbeddedOrDisk(io, fonts_data::kInterRegularTtf, fonts_data::kInterRegularTtfSize, regularPaths, 13.5f, false);
+    fonts.uiMedium   = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  13.5f, false);
+    fonts.uiHeading  = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  16.0f, false);
+    fonts.uiSmall    = loadEmbeddedOrDisk(io, fonts_data::kInterRegularTtf, fonts_data::kInterRegularTtfSize, regularPaths, 12.0f, false);
+    fonts.uiSmallMed = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  11.5f, false);
+    fonts.mono       = loadEmbeddedOrDisk(io, fonts_data::kJetBrainsMonoRegularTtf, fonts_data::kJetBrainsMonoRegularTtfSize, monoPaths, 12.0f, true);
+    fonts.monoSmall  = loadEmbeddedOrDisk(io, fonts_data::kJetBrainsMonoRegularTtf, fonts_data::kJetBrainsMonoRegularTtfSize, monoPaths, 11.0f, true);
 
     if (!fonts.uiRegular)  fonts.uiRegular  = io.Fonts->AddFontDefault();
     if (!fonts.uiMedium)   fonts.uiMedium   = fonts.uiRegular;

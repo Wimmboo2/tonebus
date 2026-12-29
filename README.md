@@ -1,21 +1,65 @@
 # tonebus
 
-Ultra-lightweight, open-source C++ voice changer + soundboard frontend prototype built with **Dear ImGui** and a decoupled `MockEngine` (no real audio backend, `miniaudio`, `signalsmith stretch`, or virtual driver code in this phase).
+Ultra-lightweight, open-source C++ voice changer and soundboard for Windows 10/11 built with **Dear ImGui**, **DX11**, **WASAPI (`miniaudio`)**, and **Signalsmith Stretch**.
 
-## Architecture
+- **Zero runtime dependencies:** single standalone static executable (`tonebus.exe`) with embedded `Inter` and `JetBrains Mono` fonts, multi-resolution icon, and PerMonitorV2 DPI manifest.
+- **No external DLLs, no Electron, no Qt, no stray `imgui.ini`.**
+- **5-stage real-time DSP chain:** Noise Gate -> Pitch & Formant -> 3-Band EQ -> Robot / Radio -> Stereo Reverb -> transparent `-0.5 dBFS` soft limiter.
+- **16-voice soundboard mixer:** `.wav`, `.mp3`, `.flac` decoding off the audio thread, `Overlap`/`Restart`/`Toggle` modes, drag-and-drop import, global hotkeys with live conflict detection.
+- **Zero-trace uninstall:** built-in confirmation modal + elevated `tonebus_driver_install.exe --purge-all` removes virtual driver, Driver Store package, test cert, `%APPDATA%\tonebus\`, startup registry key, and allowlisted binaries safely (never deletes parent folders like `Desktop` or `Downloads`).
 
-- [`src/core/contracts.h`](src/core/contracts.h): Plain C++17 data structs + `IAudioEngine` interface. Zero ImGui or OS headers.
-- [`src/ui/`](src/ui/): 100% OS-agnostic Dear ImGui frontend (`theme`, `icons`, `widgets`, `app_ui`, `mock_engine`). Zero `<windows.h>`, OpenGL, SDL, or DX11 calls.
-- [`src/platform/preview_linux.cpp`](src/platform/preview_linux.cpp): SDL2 + OpenGL3 preview host for Linux visual testing.
-- [`src/platform/win32_stub.cpp`](src/platform/win32_stub.cpp): Clean Win32 + DX11 drop-in production host stub.
-- [`scripts/build_linux.sh`](scripts/build_linux.sh): Fast split `clang++` build (compiles Dear ImGui object files once).
-- [`scripts/build_win32.ps1`](scripts/build_win32.ps1): Fast split MSVC Win32 + DX11 build script.
-- [`scripts/vendor_imgui.ps1`](scripts/vendor_imgui.ps1): Vendors Dear ImGui `v1.91.8` locally into `third_party/imgui/`.
+## Quickstart (Windows 10/11)
 
-## Views
+1. Double-click **`build\tonebus.exe`** (move it anywhere — no extra files needed).
+2. Open **Audio & Setup** to select your microphone, monitor headphones, and output device.
+3. Optional virtual mic routing:
+   - **Recommended on anti-cheat systems:** install a signed virtual cable (MIT `VirtualDrivers/Virtual-Audio-Driver` or `VB-Cable`) — **tonebus** auto-detects both and routes cleanly in `Fallback Output`.
+   - **Custom `TonebusAudio` kernel driver:** run **Actions -> Build Driver** on GitHub, extract `tonebus-driver-x64-testsigned.zip` into `driver\` next to `tonebus.exe`, and click **Install** inside `Audio & Setup`. See [driver/README.md](driver/README.md) for test-signing and production signing details.
 
-1. **Voicebox**: Search, `All`/`Favorites` filter, `A-Z`/`Recent` sort, randomize button, 16 custom-icon presets in a breathable 4-column grid, and contextual right inspector (module toggles, 6 custom sliders with numeric boxes, keybind assignment, `Duplicate` / `Reset`).
-2. **Soundboard**: Board pills (`Main Board`, `Gaming`, `+ Board`), search, `Add Clip`, 12 sound pads with live teal bottom playback progress sweeps, and contextual clip inspector (`Play`/`Stop`, `Overlap`/`Restart`/`Toggle`, volume, keybind, file path, `Duplicate`/`Delete`).
-3. **FX Rack**: Full 5-stage left-to-right signal chain (`Noise Gate` -> `Pitch & Formant` -> `3-Band EQ` with live response curve -> `Robot / Radio` -> `Reverb`) + bottom `Dry / Wet`, `Output Gain`, and `A / B Compare`.
-4. **Hotkeys**: Searchable, filterable bindings table highlighting the intentional `Ctrl+Shift+3` conflict (`Robot` <-> `Airhorn`) in coral with a click-to-capture modal.
-5. **Audio & Setup**: Mic/monitor pickers with live meter, test tone, sample rate / buffer size with latency readout, `tonebus Virtual Driver` status card, and tray / portable / startup toggles.
+## Binaries
+
+| File | Type | Size | Runtime DLLs |
+| --- | --- | ---: | --- |
+| `tonebus.exe` | Single-file GUI (`PE32+ x86-64`) | `6.54 MB` (`6,859,302` bytes) | Windows system DLLs only (`D3DCOMPILER_47`, `d3d11`, `dwmapi`, `PSAPI`, etc.) |
+| `tonebus_driver_install.exe` | Elevated UAC helper (`PE32+ x86-64`) | `3.14 MB` (`3,287,792` bytes) | Windows system DLLs only (`SETUPAPI`, `CRYPT32`, `SHELL32`, `ADVAPI32`, etc.) |
+
+## Performance & Resource Footprint
+
+Measured via `./build/perf_bench` (`-O2`, 48 kHz, 10 seconds per case, 8 logical cores):
+
+- **Memory (RSS):** baseline `1.88 MB` | loaded (16 presets + 8×3s stereo clips) `13.50 MB` | post-10s steady `13.95 MB` | peak `13.95 MB` (`+0.44 MB` delta — zero leak)
+
+| Scenario | Block | Budget (µs) | Avg (µs) | p99 (µs) | Max (µs) | 1-Core RT CPU % | Est Sys CPU % | Underruns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bypass / Idle Pass-Through | 128 | 2666.7 | 52.1 | 119.4 | 173.6 | 1.95% | 0.24% | 0 |
+| Full FX (Radio Cop) | 128 | 2666.7 | 39.5 | 85.9 | 124.0 | 1.48% | 0.19% | 0 |
+| Heavy (FX + 4 Clips) | 128 | 2666.7 | 40.7 | 90.8 | 133.0 | 1.52% | 0.19% | 0 |
+| Bypass / Idle Pass-Through | 256 | 5333.3 | 99.9 | 173.9 | 197.9 | 1.87% | 0.23% | 0 |
+| Full FX (Radio Cop) | 256 | 5333.3 | 79.3 | 148.6 | 158.6 | 1.49% | 0.19% | 0 |
+| Heavy (FX + 4 Clips) | 256 | 5333.3 | 81.1 | 151.2 | 181.8 | 1.52% | 0.19% | 0 |
+
+Run the exact same benchmark natively on your own Windows hardware:
+
+```cmd
+tonebus.exe --bench
+```
+
+When invoked from a terminal it prints the table directly; if launched without a parent console it writes `tonebus_bench.txt` next to `tonebus.exe` and displays a summary dialog.
+
+## Building
+
+```bash
+# Headless DSP unit tests + performance benchmark + Linux preview GUI
+BUILD_TESTS=1 bash scripts/build_linux.sh
+./build/dsp_tests
+./build/perf_bench
+
+# Cross-compile standalone Windows executables (MinGW-w64)
+bash scripts/build_win32_mingw.sh
+```
+
+See `.github/workflows/build-driver.yml` (cloud WDK `.sys`/`.inf`/`.cat` build) and `.github/workflows/release.yml` (combined app + driver release packaging).
+
+## License
+
+MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

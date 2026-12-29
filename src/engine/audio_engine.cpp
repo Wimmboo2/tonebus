@@ -1,4 +1,5 @@
 #include "audio_engine.h"
+#include "../platform/driver_mgr.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,10 +21,6 @@ std::string toLowerCopy(std::string s) {
 
 float clamp01(float v) noexcept {
     return std::max(0.0f, std::min(1.0f, v));
-}
-
-bool containsCI(const std::string& haystack, const char* needle) {
-    return toLowerCopy(haystack).find(toLowerCopy(needle)) != std::string::npos;
 }
 
 std::string clipTitleFromPath(const std::string& path) {
@@ -126,11 +123,11 @@ struct RealAudioEngine::MaImpl {
 };
 
 RealAudioEngine::RealAudioEngine(std::string explicitConfigDir,
-                                 DriverInstallCallback driverInstallCb,
+                                 DriverActionCallback driverActionCb,
                                  StartupCallback startupCb)
     : ma_(std::make_unique<MaImpl>()),
       store_(std::move(explicitConfigDir)),
-      driverInstallCb_(std::move(driverInstallCb)),
+      driverActionCb_(std::move(driverActionCb)),
       startupCb_(std::move(startupCb)) {
     state_.activeNav = NavSection::Voicebox;
 
@@ -177,7 +174,13 @@ RealAudioEngine::RealAudioEngine(std::string explicitConfigDir,
 }
 
 RealAudioEngine::~RealAudioEngine() {
-    flushDirtySaves();
+    shutdownForExit(false);
+}
+
+void RealAudioEngine::shutdownForExit(bool skipSave) {
+    if (!skipSave) {
+        flushDirtySaves();
+    }
     stopStreams();
     shutdownAudioContext();
 }
@@ -211,10 +214,6 @@ void RealAudioEngine::enumerateDevices() {
     state_.driver.monitorDevices.clear();
     state_.driver.fallbackDevices.clear();
 
-    bool foundTonebus = false;
-    int vbCableIdx = -1;
-    std::string tonebusDevName;
-
     if (ma_->contextReady) {
         ma_device_info* pPlay = nullptr;
         ma_uint32 playCount = 0;
@@ -225,8 +224,9 @@ void RealAudioEngine::enumerateDevices() {
             for (ma_uint32 i = 0; i < capCount; ++i) {
                 DeviceEntry e;
                 e.name = pCap[i].name;
-                e.isVirtualTonebus = containsCI(e.name, "tonebus");
-                e.isVbCable = containsCI(e.name, "vb-cable") || containsCI(e.name, "cable output");
+                const auto kind = driver_mgr::classifyEndpointName(e.name);
+                e.isVirtualTonebus = (kind == driver_mgr::EndpointKind::TonebusVirtual);
+                e.isVbCable = (kind == driver_mgr::EndpointKind::VbCable);
                 std::memcpy(e.rawId, &pCap[i].id, std::min(sizeof(e.rawId), sizeof(pCap[i].id)));
                 captureDevs_.push_back(e);
                 state_.driver.inputDevices.push_back(e.name);
@@ -234,22 +234,18 @@ void RealAudioEngine::enumerateDevices() {
             for (ma_uint32 i = 0; i < playCount; ++i) {
                 DeviceEntry e;
                 e.name = pPlay[i].name;
-                e.isVirtualTonebus = containsCI(e.name, "tonebus");
-                e.isVbCable = containsCI(e.name, "vb-cable") || containsCI(e.name, "cable input");
+                const auto kind = driver_mgr::classifyEndpointName(e.name);
+                e.isVirtualTonebus = (kind == driver_mgr::EndpointKind::TonebusVirtual);
+                e.isVbCable = (kind == driver_mgr::EndpointKind::VbCable);
                 std::memcpy(e.rawId, &pPlay[i].id, std::min(sizeof(e.rawId), sizeof(pPlay[i].id)));
-                if (e.isVirtualTonebus && !foundTonebus) {
-                    foundTonebus = true;
-                    tonebusDevName = e.name;
-                }
-                if (e.isVbCable && vbCableIdx < 0) {
-                    vbCableIdx = static_cast<int>(playbackDevs_.size());
-                }
                 playbackDevs_.push_back(e);
                 state_.driver.monitorDevices.push_back(e.name);
                 state_.driver.fallbackDevices.push_back(e.name);
             }
         }
     }
+
+    const auto match = driver_mgr::detectVirtualCable(state_.driver.fallbackDevices, state_.driver.inputDevices);
 
     if (state_.driver.inputDevices.empty()) {
         state_.driver.inputDevices.push_back("No capture device found");
@@ -259,21 +255,51 @@ void RealAudioEngine::enumerateDevices() {
         state_.driver.fallbackDevices.push_back("No playback device found");
     }
 
-    // Smart driver detection: if no tonebus kernel driver exists yet, stay fully functional via fallback.
-    if (foundTonebus) {
+    if (match.kind == driver_mgr::EndpointKind::TonebusVirtual) {
         state_.driver.state = DriverState::Ready;
         state_.driver.usingFallback = false;
-        state_.driver.virtualDeviceName = tonebusDevName;
+        state_.driver.compatibleCableDetected = false;
+        state_.driver.compatibleCableLabel.clear();
+        state_.driver.virtualRenderName = !match.renderDeviceName.empty()
+            ? match.renderDeviceName
+            : "Speakers (Tonebus Virtual Out)";
+        state_.driver.virtualCaptureName = !match.captureDeviceName.empty()
+            ? match.captureDeviceName
+            : "Microphone (Tonebus - Voice Changer)";
+        state_.driver.virtualDeviceName = state_.driver.virtualCaptureName;
         state_.driver.statusDetail = "Kernel endpoint active";
-    } else {
+        if (match.playbackIdx >= 0) {
+            state_.driver.selectedFallbackIdx = match.playbackIdx;
+        }
+    } else if (match.kind == driver_mgr::EndpointKind::OpenVirtualDriver ||
+               match.kind == driver_mgr::EndpointKind::VbCable) {
         state_.driver.state = DriverState::NotInstalled;
         state_.driver.usingFallback = true;
-        if (vbCableIdx >= 0 && state_.driver.selectedFallbackIdx == 0) {
-            state_.driver.selectedFallbackIdx = vbCableIdx;
+        state_.driver.compatibleCableDetected = true;
+        state_.driver.compatibleCableLabel = match.cableLabel;
+        if (match.playbackIdx >= 0 && state_.driver.selectedFallbackIdx == 0) {
+            state_.driver.selectedFallbackIdx = match.playbackIdx;
         }
         const int fbIdx = std::clamp(state_.driver.selectedFallbackIdx, 0,
                                      static_cast<int>(state_.driver.fallbackDevices.size()) - 1);
-        state_.driver.virtualDeviceName = state_.driver.fallbackDevices[fbIdx];
+        state_.driver.virtualRenderName = !match.renderDeviceName.empty()
+            ? match.renderDeviceName
+            : state_.driver.fallbackDevices[fbIdx];
+        state_.driver.virtualCaptureName = !match.captureDeviceName.empty()
+            ? match.captureDeviceName
+            : match.cableLabel;
+        state_.driver.virtualDeviceName = state_.driver.virtualRenderName;
+        state_.driver.statusDetail = "Compatible cable active: " + match.cableLabel;
+    } else {
+        state_.driver.state = DriverState::NotInstalled;
+        state_.driver.usingFallback = true;
+        state_.driver.compatibleCableDetected = false;
+        state_.driver.compatibleCableLabel.clear();
+        const int fbIdx = std::clamp(state_.driver.selectedFallbackIdx, 0,
+                                     static_cast<int>(state_.driver.fallbackDevices.size()) - 1);
+        state_.driver.virtualRenderName = state_.driver.fallbackDevices[fbIdx];
+        state_.driver.virtualCaptureName = "Microphone (Tonebus - Voice Changer)";
+        state_.driver.virtualDeviceName = state_.driver.virtualRenderName;
         state_.driver.statusDetail = "Not installed - fallback active";
     }
 }
@@ -1170,20 +1196,35 @@ void RealAudioEngine::dispatch(const Command& cmd) {
         case CommandType::SetDriverAction:
             if (cmd.id == "verify") {
                 state_.driver.verifyTimer = 0.8f;
+                std::string helperStatus;
+                bool dummyModal = false;
+                if (driverActionCb_) {
+                    driverActionCb_("status", helperStatus, dummyModal);
+                }
                 enumerateDevices();
                 restartStreams();
-                showToast(state_.driver.state == DriverState::Ready
-                              ? "tonebus Virtual Audio ready"
-                              : "Driver not installed - fallback active");
+                if (state_.driver.state == DriverState::Ready) {
+                    showToast("tonebus Virtual Audio ready");
+                } else if (state_.driver.compatibleCableDetected) {
+                    showToast("Using " + state_.driver.compatibleCableLabel);
+                } else {
+                    showToast("Driver not installed - fallback active");
+                }
             } else {
                 std::string msg;
-                if (driverInstallCb_ && driverInstallCb_(msg)) {
-                    showToast(msg);
-                } else {
+                bool openModal = false;
+                const bool ok = driverActionCb_ && driverActionCb_(cmd.id, msg, openModal);
+                if (ok) {
+                    enumerateDevices();
+                    restartStreams();
+                    showToast(msg.empty() ? "Driver action completed" : msg);
+                } else if (openModal) {
                     state_.showDriverModal = true;
                     state_.driverModalMessage = msg.empty()
-                        ? "The tonebus kernel virtual audio driver ships in Phase 3.\nUntil then, select VB-Cable Input or any playback device under Fallback Output."
+                        ? "Download tonebus-driver-x64-testsigned.zip from GitHub Actions into driver\\ next to tonebus.exe, or select a signed virtual cable under Fallback Output."
                         : msg;
+                } else if (!msg.empty()) {
+                    showToast(msg);
                 }
             }
             break;

@@ -178,8 +178,12 @@ struct HotkeyEntry {
 struct DriverStatus {
     DriverState state = DriverState::Ready;
     std::string driverName = "tonebus Virtual Audio Cable";
-    std::string version = "v0.4.2";
-    std::string virtualDeviceName = "Microphone (tonebus Virtual Audio)";
+    std::string version = "v0.5.0";
+    std::string virtualDeviceName = "Microphone (Tonebus - Voice Changer)";
+    std::string virtualRenderName = "Speakers (Tonebus Virtual Out)";
+    std::string virtualCaptureName = "Microphone (Tonebus - Voice Changer)";
+    bool compatibleCableDetected = false;
+    std::string compatibleCableLabel;
     std::vector<std::string> inputDevices;
     std::vector<std::string> monitorDevices;
     std::vector<std::string> fallbackDevices;

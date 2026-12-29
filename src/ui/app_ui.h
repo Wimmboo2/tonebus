@@ -14,6 +14,7 @@ struct WindowCallbacks {
     std::function<void()> onBeginDrag;
     std::function<void()> onAddClip;
     std::function<void(bool)> onHotkeyCaptureChanged;
+    std::function<void(bool deleteBinaries)> onRequestFullUninstall;
     bool isMaximized = false;
 };
 
@@ -22,6 +23,7 @@ public:
     AppUI(IAudioEngine& engine, const ThemeFonts& fonts);
 
     void setWindowCallbacks(WindowCallbacks cbs) { windowCbs_ = std::move(cbs); }
+    void openUninstallModal() { showUninstallModal_ = true; }
     void render();
 
 private:
@@ -83,6 +85,10 @@ private:
     // Add Board modal state
     bool showAddBoardModal_ = false;
     char newBoardName_[64]{};
+
+    // Full zero-trace uninstall modal state
+    bool showUninstallModal_ = false;
+    bool uninstallDeleteBinaries_ = true;
 };
 
 }  // namespace tonebus

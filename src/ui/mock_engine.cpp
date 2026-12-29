@@ -860,6 +860,21 @@ void MockEngine::dispatch(const Command& cmd) {
             state_.toastMessage.clear();
             state_.toastTimer = 0.0f;
             break;
+
+        case CommandType::ImportClipFile:
+            showToast("Imported clip (mock)");
+            break;
+
+        case CommandType::SetHotkeyCaptureActive:
+            break;
+
+        case CommandType::RefreshDevices:
+            showToast("Audio devices refreshed");
+            break;
+
+        case CommandType::DismissDriverModal:
+            state_.showDriverModal = false;
+            break;
     }
 }
 

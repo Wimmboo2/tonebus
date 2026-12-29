@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
     int winH = 720;
     const char* startView = nullptr;
     bool demoPlaying = false;
+    bool openUninstallModal = false;
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
@@ -28,6 +29,8 @@ int main(int argc, char** argv) {
             startView = argv[++i];
         } else if (std::strcmp(argv[i], "--demo-playing") == 0) {
             demoPlaying = true;
+        } else if (std::strcmp(argv[i], "--open-uninstall-modal") == 0) {
+            openUninstallModal = true;
         }
     }
 
@@ -127,6 +130,7 @@ int main(int argc, char** argv) {
         }
     }
     tonebus::AppUI ui(engine, fonts);
+    if (openUninstallModal) ui.openUninstallModal();
 
     bool running = true;
     bool maximized = false;

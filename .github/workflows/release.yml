@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-app-mingw:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libsdl2-dev libgl1-mesa-dev g++-mingw-w64-x86-64 file
+
+      - name: Run headless DSP tests and performance benchmark
+        run: |
+          chmod +x scripts/build_linux.sh scripts/build_win32_mingw.sh
+          BUILD_TESTS=1 bash scripts/build_linux.sh
+          ./build/dsp_tests
+          ./build/perf_bench
+
+      - name: Cross-compile standalone Windows executables
+        run: |
+          bash scripts/build_win32_mingw.sh
+          file build/tonebus.exe build/tonebus_driver_install.exe
+          echo "=== tonebus.exe DLLs ==="
+          x86_64-w64-mingw32-objdump -p build/tonebus.exe | grep "DLL Name"
+          echo "=== tonebus_driver_install.exe DLLs ==="
+          x86_64-w64-mingw32-objdump -p build/tonebus_driver_install.exe | grep "DLL Name"
+
+      - name: Fail if any MinGW runtime DLL leaked
+        run: |
+          for exe in build/tonebus.exe build/tonebus_driver_install.exe; do
+            if x86_64-w64-mingw32-objdump -p "$exe" | grep -Eiq "libstdc\+\+|libgcc_s|libwinpthread|d3dcompiler_43"; then
+              echo "ERROR: non-system runtime DLL dependency found in $exe"
+              exit 1
+            fi
+          done
+
+      - name: Upload Windows app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tonebus-win64-app
+          path: |
+            build/tonebus.exe
+            build/tonebus_driver_install.exe
+            LICENSE
+            THIRD_PARTY_NOTICES.md
+            README.md
+
+  build-driver:
+    uses: ./.github/workflows/build-driver.yml
+
+  package-release:
+    needs: [build-app-mingw, build-driver]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download app artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tonebus-win64-app
+          path: release_pkg
+
+      - name: Download test-signed driver artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tonebus-driver-x64-testsigned
+          path: release_driver
+
+      - name: Assemble release zip
+        run: |
+          mkdir -p release_pkg/driver
+          unzip -q release_driver/tonebus-driver-x64-testsigned.zip -d release_pkg/driver
+          (cd release_pkg && zip -r ../tonebus-win64-release.zip .)
+
+      - name: Upload combined release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tonebus-win64-release
+          path: tonebus-win64-release.zip

@@ -1,0 +1,104 @@
+; TonebusAudio.inf
+; MIT-licensed virtual audio cable for tonebus (Windows 10 2004+ / Windows 11 x64)
+; Bridges 1 virtual render endpoint ("Tonebus Virtual Out") directly to
+; 1 virtual capture endpoint ("Tonebus - Voice Changer").
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = MEDIA
+ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 12/30/2026,0.5.0.0
+CatalogFile = TonebusAudio.cat
+PnpLockdown = 1
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+TonebusAudio.sys = 1,,
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[Manufacturer]
+%MfgName% = TonebusDevices,NTamd64.10.0...19041
+
+[TonebusDevices.NTamd64.10.0...19041]
+%TonebusAudio.DeviceDesc% = TonebusAudio_Install, ROOT\TonebusAudio
+
+[TonebusAudio_Install.NT]
+Include   = ks.inf,wdmaudio.inf
+Needs     = KS.Registration,WDMAUDIO.Registration
+CopyFiles = TonebusAudio_CopyFiles
+AddReg    = TonebusAudio_AddReg
+
+[TonebusAudio_CopyFiles]
+TonebusAudio.sys
+
+[TonebusAudio_AddReg]
+HKR,,AssociatedFilters,,"wdmaud,redbook"
+HKR,,Driver,,TonebusAudio.sys
+HKR,Drivers,SubClasses,,"wave,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%TonebusAudio.DeviceDesc%
+HKR,Drivers\mixer\wdmaud.drv,Description,,%TonebusAudio.DeviceDesc%
+
+[TonebusAudio_Install.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%, %REF_RENDER_WAVE%, TonebusRenderWave_IF
+AddInterface = %KSCATEGORY_RENDER%, %REF_RENDER_WAVE%, TonebusRenderWave_IF
+AddInterface = %KSCATEGORY_AUDIO%, %REF_RENDER_TOPO%, TonebusRenderTopo_IF
+AddInterface = %KSCATEGORY_TOPOLOGY%, %REF_RENDER_TOPO%, TonebusRenderTopo_IF
+AddInterface = %KSCATEGORY_AUDIO%, %REF_CAPTURE_WAVE%, TonebusCaptureWave_IF
+AddInterface = %KSCATEGORY_CAPTURE%, %REF_CAPTURE_WAVE%, TonebusCaptureWave_IF
+AddInterface = %KSCATEGORY_AUDIO%, %REF_CAPTURE_TOPO%, TonebusCaptureTopo_IF
+AddInterface = %KSCATEGORY_TOPOLOGY%, %REF_CAPTURE_TOPO%, TonebusCaptureTopo_IF
+
+[TonebusRenderWave_IF]
+AddReg = TonebusRender_IF_AddReg
+
+[TonebusRenderTopo_IF]
+AddReg = TonebusRender_IF_AddReg
+
+[TonebusRender_IF_AddReg]
+HKR,,FriendlyName,,%RenderEndpointName%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[TonebusCaptureWave_IF]
+AddReg = TonebusCapture_IF_AddReg
+
+[TonebusCaptureTopo_IF]
+AddReg = TonebusCapture_IF_AddReg
+
+[TonebusCapture_IF_AddReg]
+HKR,,FriendlyName,,%CaptureEndpointName%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[TonebusAudio_Install.NT.Services]
+AddService = TonebusAudio, 0x00000002, TonebusAudio_Service_Install
+
+[TonebusAudio_Service_Install]
+DisplayName   = %TonebusAudio.SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\TonebusAudio.sys
+
+[Strings]
+ProviderName            = "tonebus"
+MfgName                 = "tonebus (open source)"
+DiskName                = "tonebus Virtual Audio Driver Disk"
+TonebusAudio.DeviceDesc = "Tonebus Virtual Audio Cable"
+TonebusAudio.SvcDesc    = "Tonebus Virtual Audio Driver"
+RenderEndpointName      = "Tonebus Virtual Out"
+CaptureEndpointName     = "Tonebus - Voice Changer"
+KSCATEGORY_AUDIO        = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER       = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE      = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_TOPOLOGY     = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
+REF_RENDER_WAVE         = "TonebusRenderWave"
+REF_RENDER_TOPO         = "TonebusRenderTopo"
+REF_CAPTURE_WAVE        = "TonebusCaptureWave"
+REF_CAPTURE_TOPO        = "TonebusCaptureTopo"
+Proxy.CLSID             = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"

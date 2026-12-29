@@ -21,11 +21,11 @@ namespace tonebus {
 // lock-free SPSC queues, drift-safe monitor ring buffer, and atomic JSON ConfigStore.
 class RealAudioEngine final : public IEngine {
 public:
-    using DriverInstallCallback = std::function<bool(std::string& outMessage)>;
+    using DriverActionCallback = std::function<bool(const std::string& action, std::string& outMessage, bool& outOpenModal)>;
     using StartupCallback = std::function<void(bool enabled)>;
 
     explicit RealAudioEngine(std::string explicitConfigDir = {},
-                             DriverInstallCallback driverInstallCb = {},
+                             DriverActionCallback driverActionCb = {},
                              StartupCallback startupCb = {});
     ~RealAudioEngine() override;
 
@@ -41,6 +41,12 @@ public:
 
     // Exposes hotkey capture pause state to Win32 host.
     bool isHotkeyCaptureActive() const { return hotkeyCaptureActive_; }
+
+    // Stops audio streams & context cleanly before exit or zero-trace uninstall.
+    void shutdownForExit(bool skipSave = false);
+
+    // Current resolved config directory (%APPDATA%\tonebus or portable data folder).
+    const std::string& configBaseDir() const { return store_.baseDir(); }
 
 private:
     enum class AudioCmdType : uint8_t {
@@ -122,7 +128,7 @@ private:
     ClipLoader loader_;
     DspChain dsp_;
     SoundboardMixer mixer_;
-    DriverInstallCallback driverInstallCb_;
+    DriverActionCallback driverActionCb_;
     StartupCallback startupCb_;
 
     std::vector<DeviceEntry> captureDevs_;

@@ -1,0 +1,73 @@
+name: Build Driver
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "driver/**"
+      - ".github/workflows/build-driver.yml"
+
+jobs:
+  build-wdk-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate MSBuild and install WDK if missing
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
+          Write-Host "VS Path: $vsPath"
+          if (-not (Test-Path "C:\Program Files (x86)\Windows Kits\10\Include\*\km\ntddk.h")) {
+            Write-Host "Installing Windows Driver Kit..."
+            winget install --id Microsoft.WindowsWDK.10.0.22621 --silent --accept-package-agreements --accept-source-agreements
+          }
+          "MSBUILD_PATH=$vsPath\MSBuild\Current\Bin\MSBuild.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build TonebusAudio.sys (Release|x64)
+        run: |
+          & "$env:MSBUILD_PATH" driver\TonebusAudio.sln /p:Configuration=Release /p:Platform=x64 /p:DriverTargetPlatform=Universal /p:TargetVersion=Windows10 /m
+
+      - name: Stage package, Inf2Cat, and test-sign
+        run: |
+          $pkgDir = "dist_driver"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+
+          $sys = Get-ChildItem -Path "driver" -Recurse -Filter "TonebusAudio.sys" | Select-Object -First 1
+          if (-not $sys) { throw "TonebusAudio.sys not produced by MSBuild" }
+          Copy-Item $sys.FullName -Destination "$pkgDir\TonebusAudio.sys" -Force
+          Copy-Item "driver\Package\TonebusAudio.inf" -Destination "$pkgDir\TonebusAudio.inf" -Force
+
+          $kitBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory |
+            Where-Object { Test-Path "$($_.FullName)\x64\signtool.exe" } |
+            Sort-Object Name -Descending | Select-Object -First 1
+          $inf2cat = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" | Select-Object -First 1
+          if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
+
+          & $inf2cat.FullName /driver:"$pkgDir" /os:10_VB_X64 /verbose
+
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject "CN=TonebusAudio Dev Test" `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -NotAfter (Get-Date).AddYears(2)
+          Export-Certificate -Cert $cert -FilePath "$pkgDir\TonebusAudioTest.cer" | Out-Null
+          $pw = ConvertTo-SecureString -String "tonebus-ci-temp" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "ci_test.pfx" -Password $pw | Out-Null
+
+          $signtool = "$($kitBin.FullName)\x64\signtool.exe"
+          & $signtool sign /f "ci_test.pfx" /p "tonebus-ci-temp" /fd SHA256 /t http://timestamp.digicert.com "$pkgDir\TonebusAudio.sys" "$pkgDir\TonebusAudio.cat"
+          Remove-Item "ci_test.pfx" -Force
+
+          Compress-Archive -Path "$pkgDir\*" -DestinationPath "tonebus-driver-x64-testsigned.zip" -Force
+
+      - name: Upload test-signed driver package
+        uses: actions/upload-artifact@v4
+        with:
+          name: tonebus-driver-x64-testsigned
+          path: tonebus-driver-x64-testsigned.zip
