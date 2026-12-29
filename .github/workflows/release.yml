@@ -26,11 +26,13 @@ jobs:
           mkdir -p third_party/imgui/backends
           git clone --depth 1 --branch v1.91.8 https://github.com/ocornut/imgui.git /tmp/imgui_dl
           cp /tmp/imgui_dl/*.h /tmp/imgui_dl/*.cpp third_party/imgui/
-          cp /tmp/imgui_dl/backends/imgui_impl_sdl2.* /tmp/imgui_dl/backends/imgui_impl_opengl3.* /tmp/imgui_dl/backends/imgui_impl_win32.* /tmp/imgui_dl/backends/imgui_impl_dx11.* third_party/imgui/backends/
+          cp /tmp/imgui_dl/backends/imgui_impl_sdl2.* /tmp/imgui_dl/backends/imgui_impl_opengl3* /tmp/imgui_dl/backends/imgui_impl_win32.* /tmp/imgui_dl/backends/imgui_impl_dx11.* third_party/imgui/backends/
+          test -f third_party/imgui/backends/imgui_impl_opengl3_loader.h
           rm -rf /tmp/imgui_dl
 
       - name: Run headless DSP tests and performance benchmark
         run: |
+          sed -i 's/\r$//' scripts/*.sh
           chmod +x scripts/build_linux.sh scripts/build_win32_mingw.sh
           BUILD_TESTS=1 bash scripts/build_linux.sh
           ./build/dsp_tests

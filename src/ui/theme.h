@@ -91,13 +91,16 @@ constexpr float kGap             = 10.0f;
 }  // namespace metrics
 
 struct ThemeFonts {
-    ImFont* uiRegular  = nullptr;  // 13.5 Inter Regular
-    ImFont* uiMedium   = nullptr;  // 13.5 Inter Medium
-    ImFont* uiHeading  = nullptr;  // 16.0 Inter Medium
-    ImFont* uiSmall    = nullptr;  // 12.0 Inter Regular
-    ImFont* uiSmallMed = nullptr;  // 11.5 Inter Medium
-    ImFont* mono       = nullptr;  // 12.0 JetBrains Mono Regular
-    ImFont* monoSmall  = nullptr;  // 11.0 JetBrains Mono Regular
+    ImFont* uiRegular  = nullptr;  // 13 Inter Regular
+    ImFont* uiMedium   = nullptr;  // 13 Inter Medium
+    ImFont* uiTitle    = nullptr;  // 14 Inter Medium
+    ImFont* uiHeading  = nullptr;  // 16 Inter Medium
+    ImFont* uiSmall    = nullptr;  // 12 Inter Regular
+    ImFont* uiSmallMed = nullptr;  // 12 Inter Medium
+    ImFont* uiLabel    = nullptr;  // 11 Inter Medium
+    ImFont* mono       = nullptr;  // 12 JetBrains Mono Regular
+    ImFont* monoLarge  = nullptr;  // 15 JetBrains Mono Regular
+    ImFont* monoSmall  = nullptr;  // 11 JetBrains Mono Regular
 
     static ThemeFonts load();
 };

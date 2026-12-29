@@ -40,12 +40,18 @@ bool fileExists(const char* path) {
     return true;
 }
 
-ImFont* loadFirstAvailable(ImGuiIO& io, const std::vector<const char*>& paths, float sizePx, bool mono) {
+ImFontConfig makeFontConfig(bool mono, bool ownedByAtlas) {
     ImFontConfig cfg;
-    cfg.OversampleH = 2;
-    cfg.OversampleV = 2;
-    cfg.PixelSnapH = true;
-    cfg.RasterizerMultiply = mono ? 1.0f : 1.0f;
+    cfg.OversampleH = 4;               // 4x horizontal sub-pixel AA box prefilter
+    cfg.OversampleV = 2;               // 2x vertical AA prefilter for smooth curves & diagonals
+    cfg.PixelSnapH = false;            // Allow sub-pixel horizontal placement matching OversampleH=4
+    cfg.RasterizerMultiply = mono ? 1.12f : 1.16f;  // Dark-mode gamma thinning compensation
+    cfg.FontDataOwnedByAtlas = ownedByAtlas;
+    return cfg;
+}
+
+ImFont* loadFirstAvailable(ImGuiIO& io, const std::vector<const char*>& paths, float sizePx, bool mono) {
+    ImFontConfig cfg = makeFontConfig(mono, true);
 
     for (const char* p : paths) {
         if (fileExists(p)) {
@@ -70,11 +76,7 @@ ImFont* loadWin32RcDataFont(ImGuiIO& io,
         if (hData && sz > 0) {
             void* ptr = LockResource(hData);
             if (ptr) {
-                ImFontConfig cfg;
-                cfg.OversampleH = 2;
-                cfg.OversampleV = 2;
-                cfg.PixelSnapH = true;
-                cfg.FontDataOwnedByAtlas = false;  // Resource memory owned by module image; never free()!
+                ImFontConfig cfg = makeFontConfig(mono, false);  // Resource memory owned by module image; never free()!
                 if (ImFont* f = io.Fonts->AddFontFromMemoryTTF(ptr, static_cast<int>(sz), sizePx, &cfg)) {
                     return f;
                 }
@@ -91,11 +93,7 @@ ImFont* loadEmbeddedOrDisk(ImGuiIO& io,
                           float sizePx,
                           bool mono) {
     if (data && size > 0) {
-        ImFontConfig cfg;
-        cfg.OversampleH = 2;
-        cfg.OversampleV = 2;
-        cfg.PixelSnapH = true;
-        cfg.FontDataOwnedByAtlas = false;  // Static embedded array; never free()!
+        ImFontConfig cfg = makeFontConfig(mono, false);  // Static embedded array; never free()!
         if (ImFont* f = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(data),
                                                        static_cast<int>(size), sizePx, &cfg)) {
             return f;
@@ -110,6 +108,7 @@ ImFont* loadEmbeddedOrDisk(ImGuiIO& io,
 ThemeFonts ThemeFonts::load() {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
+    io.Fonts->TexDesiredWidth = 2048;
 
     // Calm weights strictly: 400 Regular and 500 Medium (no Bold / SemiBold).
     const std::vector<const char*> regularPaths = {
@@ -133,29 +132,38 @@ ThemeFonts ThemeFonts::load() {
 
     ThemeFonts fonts;
 #ifdef _WIN32
-    fonts.uiRegular  = loadWin32RcDataFont(io, IDR_FONT_INTER_REG, regularPaths, 13.5f, false);
-    fonts.uiMedium   = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  13.5f, false);
+    fonts.uiRegular  = loadWin32RcDataFont(io, IDR_FONT_INTER_REG, regularPaths, 13.0f, false);
+    fonts.uiMedium   = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  13.0f, false);
+    fonts.uiTitle    = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  14.0f, false);
     fonts.uiHeading  = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  16.0f, false);
     fonts.uiSmall    = loadWin32RcDataFont(io, IDR_FONT_INTER_REG, regularPaths, 12.0f, false);
-    fonts.uiSmallMed = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  11.5f, false);
+    fonts.uiSmallMed = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  12.0f, false);
+    fonts.uiLabel    = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  11.0f, false);
     fonts.mono       = loadWin32RcDataFont(io, IDR_FONT_JETBRAINS, monoPaths,    12.0f, true);
+    fonts.monoLarge  = loadWin32RcDataFont(io, IDR_FONT_JETBRAINS, monoPaths,    15.0f, true);
     fonts.monoSmall  = loadWin32RcDataFont(io, IDR_FONT_JETBRAINS, monoPaths,    11.0f, true);
 #else
-    fonts.uiRegular  = loadEmbeddedOrDisk(io, fonts_data::kInterRegularTtf, fonts_data::kInterRegularTtfSize, regularPaths, 13.5f, false);
-    fonts.uiMedium   = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  13.5f, false);
+    fonts.uiRegular  = loadEmbeddedOrDisk(io, fonts_data::kInterRegularTtf, fonts_data::kInterRegularTtfSize, regularPaths, 13.0f, false);
+    fonts.uiMedium   = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  13.0f, false);
+    fonts.uiTitle    = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  14.0f, false);
     fonts.uiHeading  = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  16.0f, false);
     fonts.uiSmall    = loadEmbeddedOrDisk(io, fonts_data::kInterRegularTtf, fonts_data::kInterRegularTtfSize, regularPaths, 12.0f, false);
-    fonts.uiSmallMed = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  11.5f, false);
+    fonts.uiSmallMed = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  12.0f, false);
+    fonts.uiLabel    = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  11.0f, false);
     fonts.mono       = loadEmbeddedOrDisk(io, fonts_data::kJetBrainsMonoRegularTtf, fonts_data::kJetBrainsMonoRegularTtfSize, monoPaths, 12.0f, true);
+    fonts.monoLarge  = loadEmbeddedOrDisk(io, fonts_data::kJetBrainsMonoRegularTtf, fonts_data::kJetBrainsMonoRegularTtfSize, monoPaths, 15.0f, true);
     fonts.monoSmall  = loadEmbeddedOrDisk(io, fonts_data::kJetBrainsMonoRegularTtf, fonts_data::kJetBrainsMonoRegularTtfSize, monoPaths, 11.0f, true);
 #endif
 
     if (!fonts.uiRegular)  fonts.uiRegular  = io.Fonts->AddFontDefault();
     if (!fonts.uiMedium)   fonts.uiMedium   = fonts.uiRegular;
+    if (!fonts.uiTitle)    fonts.uiTitle    = fonts.uiMedium;
     if (!fonts.uiHeading)  fonts.uiHeading  = fonts.uiMedium;
     if (!fonts.uiSmall)    fonts.uiSmall    = fonts.uiRegular;
     if (!fonts.uiSmallMed) fonts.uiSmallMed = fonts.uiMedium;
+    if (!fonts.uiLabel)    fonts.uiLabel    = fonts.uiSmallMed;
     if (!fonts.mono)       fonts.mono       = fonts.uiRegular;
+    if (!fonts.monoLarge)  fonts.monoLarge  = fonts.mono;
     if (!fonts.monoSmall)  fonts.monoSmall  = fonts.mono;
 
     io.FontDefault = fonts.uiRegular;
@@ -189,6 +197,7 @@ void applyImGuiTheme() {
     s.AntiAliasedLines       = true;
     s.AntiAliasedLinesUseTex = true;
     s.AntiAliasedFill        = true;
+    s.CircleTessellationMaxError = 0.15f;
 
     auto col = [](ImU32 u) { return ImGui::ColorConvertU32ToFloat4(u); };
     ImVec4* c = s.Colors;

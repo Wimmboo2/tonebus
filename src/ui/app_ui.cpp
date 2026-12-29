@@ -61,8 +61,8 @@ void drawSectionRule(ImDrawList* dl,
                      const char* rightText = nullptr,
                      ImU32 rightColor = colors::kTextMuted,
                      bool rightMono = false) {
-    const ImVec2 sz = widgets::measureText(fonts.uiSmallMed, 11.0f, text);
-    widgets::drawTextLeft(dl, fonts.uiSmallMed, 11.0f, pos, colors::kTextMuted, text);
+    const ImVec2 sz = widgets::measureText(fonts.uiLabel, 11.0f, text);
+    widgets::drawTextLeft(dl, fonts.uiLabel, 11.0f, pos, colors::kTextMuted, text);
     if (rightText && rightText[0]) {
         widgets::drawTextRight(dl,
                                rightMono ? fonts.monoSmall : fonts.uiSmall,
@@ -222,8 +222,8 @@ void AppUI::renderTopBar(const UiSnapshot& snap, float w) {
 
     // Left: minimal geometric bus mark + lowercase tonebus wordmark (no mock badge)
     icons::drawUiIcon(dl, icons::UiIcon::TonebusMark, ImVec2(p.x + 27.0f, p.y + metrics::kTopBarH * 0.5f), 17.0f, colors::kCyan, 1.7f);
-    const ImVec2 wmSz = widgets::measureText(fonts_.uiMedium, 14.5f, "tonebus");
-    widgets::drawTextLeft(dl, fonts_.uiMedium, 14.5f,
+    const ImVec2 wmSz = widgets::measureText(fonts_.uiTitle, 14.0f, "tonebus");
+    widgets::drawTextLeft(dl, fonts_.uiTitle, 14.0f,
                           ImVec2(p.x + 42.0f, p.y + (metrics::kTopBarH - wmSz.y) * 0.5f - 0.5f),
                           colors::kTextPrimary, "tonebus");
 
@@ -1156,11 +1156,11 @@ void AppUI::renderHotkeysView(const UiSnapshot& snap, float w, float h) {
     drawHairlineH(dl, base.x, base.x + w, base.y + tableTop + hdrH, colors::kHairline);
 
     float hx = base.x + pad;
-    widgets::drawTextLeft(dl, fonts_.uiSmallMed, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Action"); hx += cAction;
-    widgets::drawTextLeft(dl, fonts_.uiSmallMed, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Category"); hx += cCategory;
-    widgets::drawTextLeft(dl, fonts_.uiSmallMed, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Shortcut"); hx += cShortcut;
-    widgets::drawTextLeft(dl, fonts_.uiSmallMed, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Mode"); hx += cMode;
-    widgets::drawTextLeft(dl, fonts_.uiSmallMed, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Status");
+    widgets::drawTextLeft(dl, fonts_.uiLabel, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Action"); hx += cAction;
+    widgets::drawTextLeft(dl, fonts_.uiLabel, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Category"); hx += cCategory;
+    widgets::drawTextLeft(dl, fonts_.uiLabel, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Shortcut"); hx += cShortcut;
+    widgets::drawTextLeft(dl, fonts_.uiLabel, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Mode"); hx += cMode;
+    widgets::drawTextLeft(dl, fonts_.uiLabel, 11.0f, ImVec2(hx, base.y + tableTop + 11.0f), colors::kTextMuted, "Status");
 
     ImGui::SetCursorPos(ImVec2(0.0f, tableTop + hdrH + 1.0f));
     ImGui::BeginChild("##hk_rows", ImVec2(w, h - tableTop - hdrH - 1.0f), false);
@@ -1482,7 +1482,7 @@ void AppUI::renderModals(const UiSnapshot& snap) {
         const ImVec2 wMax(p.x + innerW, p.y + 98.0f);
         dl->AddRectFilled(wMin, wMax, colors::kValueBox, 5.0f);
         dl->AddRect(wMin, wMax, hkModalCaptured_.empty() ? colors::kHairline : colors::kCyan, 5.0f, 0, 1.0f);
-        widgets::drawTextCentered(dl, fonts_.mono, 15.0f,
+        widgets::drawTextCentered(dl, fonts_.monoLarge, 15.0f,
                                   ImVec2((wMin.x + wMax.x) * 0.5f, (wMin.y + wMax.y) * 0.5f),
                                   hkModalCaptured_.empty() ? colors::kTextMuted : colors::kTextPrimary,
                                   hkModalCaptured_.empty() ? "Listening..." : hkModalCaptured_.c_str());
@@ -1545,25 +1545,29 @@ void AppUI::renderModals(const UiSnapshot& snap) {
         Command clr; clr.type = CommandType::DismissDriverModal;
         engine_.dispatch(clr);
     }
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(430.0f, 178.0f));
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(480.0f, 0.0f), ImVec2(480.0f, 520.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
     ImGui::PushStyleColor(ImGuiCol_PopupBg, colors::kChrome);
     ImGui::PushStyleColor(ImGuiCol_Border, colors::kHairline);
-    if (ImGui::BeginPopupModal("Virtual Driver", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+    if (ImGui::BeginPopupModal("Virtual Driver", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        widgets::drawTextLeft(dl, fonts_.uiHeading, 15.5f, p, colors::kTextPrimary, "tonebus Virtual Driver");
+        widgets::drawTextLeft(dl, fonts_.uiHeading, 16.0f, p, colors::kTextPrimary, "tonebus Virtual Driver");
         ImGui::Dummy(ImVec2(1.0f, 28.0f));
+        ImGui::PushFont(fonts_.uiRegular);
         ImGui::PushStyleColor(ImGuiCol_Text, colors::kTextSecondary);
-        ImGui::PushTextWrapPos(p.x + 390.0f);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
         ImGui::TextUnformatted(snap.driverModalMessage.empty()
             ? "Download tonebus-driver-x64-testsigned.zip from GitHub Actions into driver\\ next to tonebus.exe, or select a signed virtual cable (MIT Virtual Audio Driver or VB-Cable) under Fallback Output."
             : snap.driverModalMessage.c_str());
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
-        ImGui::SetCursorPos(ImVec2(328.0f, 128.0f));
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(1.0f, 16.0f));
+        ImGui::SetCursorPosX(480.0f - 20.0f - 80.0f);
         if (widgets::actionButton("##drv_ok", fonts_, "OK", ImVec2(80.0f, 32.0f), widgets::ButtonStyle::Neutral)) {
             ImGui::CloseCurrentPopup();
         }
@@ -1584,6 +1588,7 @@ void AppUI::renderModals(const UiSnapshot& snap) {
     ImGui::PushStyleColor(ImGuiCol_PopupBg, colors::kChrome);
     ImGui::PushStyleColor(ImGuiCol_Border, colors::kHairline);
     if (ImGui::BeginPopupModal("Uninstall tonebus", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const float innerW = 396.0f;
@@ -1641,6 +1646,7 @@ void AppUI::renderModals(const UiSnapshot& snap) {
     ImGui::PushStyleColor(ImGuiCol_PopupBg, colors::kChrome);
     ImGui::PushStyleColor(ImGuiCol_Border, colors::kHairline);
     if (ImGui::BeginPopupModal("New Soundboard", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         widgets::drawTextLeft(ImGui::GetWindowDrawList(), fonts_.uiSmall, 12.0f,
                               ImGui::GetCursorScreenPos(), colors::kTextSecondary, "Board name");
         ImGui::Dummy(ImVec2(1.0f, 20.0f));

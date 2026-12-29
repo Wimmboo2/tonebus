@@ -86,34 +86,47 @@ void drawSwitchVisual(ImDrawList* dl, ImVec2 p, float w, float h, float t, ImU32
     const float tx = x0 + (x1 - x0) * t;
     const float ty = p.y + h * 0.5f;
     const ImU32 knob = colors::lerp(colors::kSwitchKnobOff, colors::kSwitchKnobOn, t);
-    dl->AddCircleFilled(ImVec2(tx, ty), r, knob, 16);
+    dl->AddCircleFilled(ImVec2(tx, ty), r, knob, 24);
+}
+
+float snapToBakedFontSize(ImFont* font, float requestedSize) {
+    if (!font) return requestedSize;
+    // Draw 1:1 texel-to-pixel whenever requested size is within +-1.5px of baked size.
+    if (requestedSize <= 0.0f || std::fabs(requestedSize - font->FontSize) <= 1.5f) {
+        return font->FontSize;
+    }
+    return requestedSize;
 }
 
 }  // namespace
 
 ImVec2 measureText(ImFont* font, float size, const char* text) {
     if (!font) font = ImGui::GetFont();
-    return font->CalcTextSizeA(size, 10000.0f, 0.0f, text ? text : "");
+    const float useSize = snapToBakedFontSize(font, size);
+    return font->CalcTextSizeA(useSize, 10000.0f, 0.0f, text ? text : "");
 }
 
 void drawTextLeft(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text) {
     if (!text || !text[0]) return;
     if (!font) font = ImGui::GetFont();
-    dl->AddText(font, size, ImVec2(std::floor(pos.x), std::floor(pos.y)), col, text);
+    const float useSize = snapToBakedFontSize(font, size);
+    dl->AddText(font, useSize, ImVec2(std::round(pos.x), std::round(pos.y)), col, text);
 }
 
 void drawTextCentered(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 col, const char* text) {
     if (!text || !text[0]) return;
     if (!font) font = ImGui::GetFont();
-    const ImVec2 sz = font->CalcTextSizeA(size, 10000.0f, 0.0f, text);
-    dl->AddText(font, size, ImVec2(std::floor(center.x - sz.x * 0.5f), std::floor(center.y - sz.y * 0.5f)), col, text);
+    const float useSize = snapToBakedFontSize(font, size);
+    const ImVec2 sz = font->CalcTextSizeA(useSize, 10000.0f, 0.0f, text);
+    dl->AddText(font, useSize, ImVec2(std::round(center.x - sz.x * 0.5f), std::round(center.y - sz.y * 0.5f)), col, text);
 }
 
 void drawTextRight(ImDrawList* dl, ImFont* font, float size, ImVec2 rightCenter, ImU32 col, const char* text) {
     if (!text || !text[0]) return;
     if (!font) font = ImGui::GetFont();
-    const ImVec2 sz = font->CalcTextSizeA(size, 10000.0f, 0.0f, text);
-    dl->AddText(font, size, ImVec2(std::floor(rightCenter.x - sz.x), std::floor(rightCenter.y - sz.y * 0.5f)), col, text);
+    const float useSize = snapToBakedFontSize(font, size);
+    const ImVec2 sz = font->CalcTextSizeA(useSize, 10000.0f, 0.0f, text);
+    dl->AddText(font, useSize, ImVec2(std::round(rightCenter.x - sz.x), std::round(rightCenter.y - sz.y * 0.5f)), col, text);
 }
 
 bool pillToggle(const char* id, bool* value, ImU32 activeColor, float scale) {
@@ -239,7 +252,7 @@ bool labeledSlider(const char* id,
 
     // Crisp white circular thumb (zero colored halo)
     dl->AddCircleFilled(ImVec2(knobX, trackY), knobR,
-                        disabled ? colors::kTextMuted : colors::kTextPrimary, 18);
+                        disabled ? colors::kTextMuted : colors::kTextPrimary, 24);
 
     // Compact borderless dark #111111 readout box (1px #3a3a3a only while dragging)
     if (showUnitBox) {
