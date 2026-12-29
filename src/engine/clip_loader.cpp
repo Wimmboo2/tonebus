@@ -4,9 +4,32 @@
 #include <cstdio>
 #include <filesystem>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <miniaudio.h>
 
 namespace tonebus {
+
+#ifdef _WIN32
+namespace {
+std::wstring utf8ToWideClip(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+}  // namespace
+#endif
 
 ClipLoader::ClipLoader() : worker_(&ClipLoader::workerLoop, this) {}
 
@@ -69,14 +92,22 @@ LoadResult ClipLoader::decodeFileSync(const std::string& clipId,
     }
 
     std::error_code ec;
+    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 2, targetSampleRate);
+    ma_decoder decoder{};
+#ifdef _WIN32
+    const std::wstring wPath = utf8ToWideClip(filePath);
+    if (wPath.empty() || !std::filesystem::exists(std::filesystem::path(wPath), ec)) {
+        res.missing = true;
+        return res;
+    }
+    ma_result mr = ma_decoder_init_file_w(wPath.c_str(), &cfg, &decoder);
+#else
     if (!std::filesystem::exists(filePath, ec)) {
         res.missing = true;
         return res;
     }
-
-    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 2, targetSampleRate);
-    ma_decoder decoder{};
     ma_result mr = ma_decoder_init_file(filePath.c_str(), &cfg, &decoder);
+#endif
     if (mr != MA_SUCCESS) {
         res.missing = false;
         res.ok = false;

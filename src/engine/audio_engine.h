@@ -76,6 +76,7 @@ private:
         std::string name;
         bool isVirtualTonebus = false;
         bool isVbCable = false;
+        bool isDefault = false;
         // Raw miniaudio device ID bytes (opaque, avoids leaking miniaudio.h into header).
         alignas(8) unsigned char rawId[256]{};
     };
@@ -92,7 +93,7 @@ private:
 
     void initAudioContext();
     void shutdownAudioContext();
-    void enumerateDevices();
+    void enumerateDevices(bool applyDefaults = false);
     void restartStreams();
     void stopStreams();
     void recomputeConflicts();
@@ -142,11 +143,15 @@ private:
     bool rtMicMuted_ = false;
     bool rtHearMyself_ = false;
     float rtMonitorVol_ = 0.78f;
+    float rtHearSmooth_ = 0.0f;
+    float rtMonVolSmooth_ = 0.78f;
     float rtTonePhase_ = 0.0f;
     int rtToneSamplesLeft_ = 0;
     int rtToneTotalSamples_ = 0;
     std::vector<float> rtMonoIn_;
-    std::vector<float> rtMixBuf_;
+    std::vector<float> rtVoiceBuf_;
+    std::vector<float> rtClipBuf_;
+    std::vector<float> rtMonBuf_;
 
     // Lock-free queues & atomic meters
     SpscQueue<AudioCmd, 256> audioCmds_;

@@ -71,6 +71,8 @@ void DspChain::reset() {
     smoothBypass_ = 1.0f;
     smoothGain_ = 0.8f;
     smoothDryWet_ = 1.0f;
+    wasPitchEnabled_ = false;
+    wasReverbEnabled_ = false;
 }
 
 void DspChain::process(const float* inMono,
@@ -114,6 +116,20 @@ void DspChain::process(const float* inMono,
     const float targetBypass = voiceChangerEnabled ? 1.0f : 0.0f;
     const float targetGain = std::clamp(params.voiceVolume / 100.0f, 0.0f, 1.5f);
     const float targetDW = std::clamp(params.masterDryWet / 100.0f, 0.0f, 1.0f);
+
+    // Clear stale STFT / delay tails cleanly whenever Pitch or Reverb transitions OFF -> ON.
+    if (params.pitchEnabled && !wasPitchEnabled_) {
+        stretch_.reset();
+    }
+    wasPitchEnabled_ = params.pitchEnabled;
+
+    if (params.reverbEnabled && !wasReverbEnabled_) {
+        for (auto& c : combL_) c.clear();
+        for (auto& c : combR_) c.clear();
+        for (auto& a : apL_) a.clear();
+        for (auto& a : apR_) a.clear();
+    }
+    wasReverbEnabled_ = params.reverbEnabled;
 
     int offset = 0;
     while (offset < frames) {
@@ -217,8 +233,10 @@ void DspChain::process(const float* inMono,
             const float fxL = dry + (wetL - dry) * smoothDryWet_;
             const float fxR = dry + (wetR - dry) * smoothDryWet_;
 
-            const float outL = (dry + (fxL - dry) * smoothBypass_) * smoothGain_ * smoothMute_;
-            const float outR = (dry + (fxR - dry) * smoothBypass_) * smoothGain_ * smoothMute_;
+            // Bypassed dry mic runs at unity 1.0x gain instead of inheriting preset Voice Volume attenuation.
+            const float effGain = 1.0f + (smoothGain_ - 1.0f) * smoothBypass_;
+            const float outL = (dry + (fxL - dry) * smoothBypass_) * effGain * smoothMute_;
+            const float outR = (dry + (fxR - dry) * smoothBypass_) * effGain * smoothMute_;
 
             const int oi = (offset + i) * 2;
             outStereo[oi] = sanitize(outL);

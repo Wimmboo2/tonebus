@@ -104,6 +104,8 @@ private:
     float smoothBypass_ = 1.0f;
     float smoothGain_ = 0.8f;
     float smoothDryWet_ = 1.0f;
+    bool wasPitchEnabled_ = false;
+    bool wasReverbEnabled_ = false;
 };
 
 }  // namespace tonebus

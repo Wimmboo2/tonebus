@@ -27,6 +27,32 @@ bool containsInsensitive(const std::string& haystack, const char* needle) {
     return h.find(n) != std::string::npos;
 }
 
+bool equalsInsensitive(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const unsigned char ca = static_cast<unsigned char>(a[i]);
+        const unsigned char cb = static_cast<unsigned char>(b[i]);
+        const char la = (ca >= 'A' && ca <= 'Z') ? static_cast<char>(ca - 'A' + 'a') : static_cast<char>(ca);
+        const char lb = (cb >= 'A' && cb <= 'Z') ? static_cast<char>(cb - 'A' + 'a') : static_cast<char>(cb);
+        if (la != lb) return false;
+    }
+    return true;
+}
+
+std::string upperExtensionLabel(const std::string& path) {
+    const auto dot = path.find_last_of('.');
+    const auto sep = path.find_last_of("/\\");
+    if (dot == std::string::npos || (sep != std::string::npos && dot < sep) || dot + 1 >= path.size()) {
+        return "AUDIO";
+    }
+    std::string ext = path.substr(dot + 1);
+    if (ext.size() > 6) ext.resize(6);
+    for (char& c : ext) {
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    }
+    return ext.empty() ? "AUDIO" : ext;
+}
+
 const char* categoryLabel(HotkeyCategory cat) {
     switch (cat) {
         case HotkeyCategory::Global:     return "Global";
@@ -285,8 +311,12 @@ void AppUI::renderTopBar(const UiSnapshot& snap, float w) {
                           drvHov ? IM_COL32(0xcc, 0xcc, 0xcc, 0xff) : IM_COL32(0x88, 0x88, 0x88, 0xff),
                           drvLabel);
 
-    if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (windowCbs_.onBeginDrag) windowCbs_.onBeginDrag();
+    if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (windowCbs_.onToggleMaximize) windowCbs_.onToggleMaximize();
+        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (windowCbs_.onBeginDrag) windowCbs_.onBeginDrag();
+        }
     }
 
     ImGui::EndChild();
@@ -863,7 +893,8 @@ void AppUI::renderClipInspector(const UiSnapshot& snap, float w, float h) {
     } else if (clip->isPlaying) {
         std::snprintf(timeBuf, sizeof(timeBuf), "%.1f / %.1fs", clip->playProgress * clip->durationSec, clip->durationSec);
     } else {
-        std::snprintf(timeBuf, sizeof(timeBuf), "%.1fs WAV", clip->durationSec);
+        const std::string ext = upperExtensionLabel(clip->filePath);
+        std::snprintf(timeBuf, sizeof(timeBuf), "%.1fs %s", clip->durationSec, ext.c_str());
     }
     widgets::drawTextCentered(dl, fonts_.monoSmall, 11.0f, ImVec2(base.x + w * 0.5f, base.y + 102.0f),
                               clip->fileMissing ? colors::kCrimson : (clip->isPlaying ? colors::kCyan : colors::kTextMuted), timeBuf);
@@ -1139,9 +1170,32 @@ void AppUI::renderHotkeysView(const UiSnapshot& snap, float w, float h) {
         drawHairlineH(dl, bMin.x, bMax.x, bMin.y, colors::kConflictRule);
         drawHairlineH(dl, bMin.x, bMax.x, bMax.y - 1.0f, colors::kConflictRule);
         icons::drawUiIcon(dl, icons::UiIcon::AlertTriangle, ImVec2(base.x + pad + 7.0f, bMin.y + 16.0f), 13.5f, colors::kCrimson, 1.6f);
-        char msg[128];
-        std::snprintf(msg, sizeof(msg), "%d bindings share Ctrl+Shift+3. Click a highlighted shortcut to rebind.", snap.conflictCount);
-        widgets::drawTextLeft(dl, fonts_.uiSmall, 12.0f, ImVec2(base.x + pad + 22.0f, bMin.y + 9.0f), colors::kStopFg, msg);
+        std::vector<std::string> conflictKeys;
+        for (const auto& h : snap.hotkeys) {
+            if (!h.hasConflict || h.shortcut.empty()) continue;
+            bool seen = false;
+            for (const auto& k : conflictKeys) {
+                if (equalsInsensitive(k, h.shortcut)) { seen = true; break; }
+            }
+            if (!seen) conflictKeys.push_back(h.shortcut);
+        }
+        std::string msg;
+        if (conflictKeys.size() == 1) {
+            msg = std::to_string(snap.conflictCount) + " bindings share " + conflictKeys[0] +
+                  ". Click a highlighted shortcut to rebind.";
+        } else if (!conflictKeys.empty()) {
+            std::string keyList;
+            for (size_t i = 0; i < conflictKeys.size() && i < 3; ++i) {
+                if (i > 0) keyList += ", ";
+                keyList += conflictKeys[i];
+            }
+            if (conflictKeys.size() > 3) keyList += "...";
+            msg = std::to_string(snap.conflictCount) + " conflicting bindings (" + keyList +
+                  "). Click a highlighted shortcut to rebind.";
+        } else {
+            msg = std::to_string(snap.conflictCount) + " conflicting bindings. Click a highlighted shortcut to rebind.";
+        }
+        widgets::drawTextLeft(dl, fonts_.uiSmall, 12.0f, ImVec2(base.x + pad + 22.0f, bMin.y + 9.0f), colors::kStopFg, msg.c_str());
         tableTop += 32.0f;
     }
 
@@ -1440,7 +1494,7 @@ void AppUI::renderAudioSetupView(const UiSnapshot& snap, float w, float h) {
     drawHairlineH(dl, base.x + rx, base.x + rx + colW, base.y + ry + 4.0f, colors::kHairline);
     ry += 14.0f;
     widgets::drawTextLeft(dl, fonts_.uiRegular, 13.0f, ImVec2(base.x + rx, base.y + ry + 3.0f), colors::kTextPrimary, "Zero-trace removal");
-    widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry + 20.0f), colors::kTextMuted, "Removes driver, presets, registry & binaries");
+    widgets::drawTextLeft(dl, fonts_.uiSmall, 11.5f, ImVec2(base.x + rx, base.y + ry + 20.0f), colors::kTextMuted, "Removes driver, presets, startup shortcut & binaries");
     ImGui::SetCursorPos(ImVec2(rx + colW - 128.0f, ry + 5.0f));
     if (widgets::actionButton("##btn_uninstall_all", fonts_, "Uninstall tonebus", ImVec2(128.0f, 30.0f), widgets::ButtonStyle::DangerFlat)) {
         showUninstallModal_ = true;
@@ -1491,7 +1545,7 @@ void AppUI::renderModals(const UiSnapshot& snap) {
         if (!hkModalCaptured_.empty()) {
             for (const auto& h : snap.hotkeys) {
                 if (h.id == hkModalId_ || h.targetId == hkModalId_) continue;
-                if (h.shortcut == hkModalCaptured_) { conflictName = h.action; break; }
+                if (equalsInsensitive(h.shortcut, hkModalCaptured_)) { conflictName = h.action; break; }
             }
         }
         if (!conflictName.empty()) {
@@ -1600,7 +1654,7 @@ void AppUI::renderModals(const UiSnapshot& snap) {
         const char* items[] = {
             "1. Virtual audio driver, Driver Store package & test certificate",
             "2. %APPDATA%\\tonebus\\ presets, soundboards & config.json",
-            "3. Launch at startup registry entry (HKCU\\...\\Run)"
+            "3. Launch at startup shortcut & legacy registry entry"
         };
         float iy = p.y + 48.0f;
         for (const char* line : items) {
@@ -1651,13 +1705,14 @@ void AppUI::renderModals(const UiSnapshot& snap) {
                               ImGui::GetCursorScreenPos(), colors::kTextSecondary, "Board name");
         ImGui::Dummy(ImVec2(1.0f, 20.0f));
         ImGui::SetNextItemWidth(300.0f);
-        ImGui::InputTextWithHint("##board_name_in", "e.g. Stream Alerts", newBoardName_, sizeof(newBoardName_));
+        const bool enterSubmit = ImGui::InputTextWithHint("##board_name_in", "e.g. Stream Alerts", newBoardName_, sizeof(newBoardName_),
+                                                          ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SetCursorPos(ImVec2(156.0f, 102.0f));
         if (widgets::actionButton("##b_cancel", fonts_, "Cancel", ImVec2(78.0f, 32.0f), widgets::ButtonStyle::Neutral)) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SetCursorPos(ImVec2(242.0f, 102.0f));
-        if (widgets::actionButton("##b_create", fonts_, "Create", ImVec2(78.0f, 32.0f), widgets::ButtonStyle::AccentSolid)) {
+        if (enterSubmit || widgets::actionButton("##b_create", fonts_, "Create", ImVec2(78.0f, 32.0f), widgets::ButtonStyle::AccentSolid)) {
             Command cmd; cmd.type = CommandType::AddBoard; cmd.text = newBoardName_;
             engine_.dispatch(cmd);
             ImGui::CloseCurrentPopup();

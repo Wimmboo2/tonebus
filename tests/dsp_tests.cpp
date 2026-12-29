@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/core/audio_routing.h"
 #include "../src/core/config_store.h"
 #include "../src/core/eq_math.h"
 #include "../src/core/purge_safety.h"
@@ -368,6 +369,88 @@ void testPurgeSafetyValidator() {
     check(!isAllowlistedAppBinary("sub\\tonebus.exe"), "Rejects unexpected subfolder binary");
 }
 
+void testAudioRoutingAndBypass() {
+    using namespace tonebus::routing;
+    constexpr size_t N = 256;
+    std::vector<float> voice(N * 2, 0.5f);
+    std::vector<float> clips(N * 2, 0.2f);
+    std::vector<float> zeros(N * 2, 0.0f);
+    std::vector<float> primary(N * 2, 0.0f);
+    std::vector<float> monitor(N * 2, 0.0f);
+
+    // 1. Same device (Headphones == Fallback), Hear Myself OFF -> ZERO mic voice output!
+    {
+        RouteParams p;
+        p.usingSameDeviceForMonitor = true;
+        p.separateMonitor = false;
+        p.hearGainStart = 0.0f;
+        p.hearGainEnd = 0.0f;
+        p.monVolStart = 0.8f;
+        p.monVolEnd = 0.8f;
+        mixVoiceAndClips(voice.data(), zeros.data(), primary.data(), nullptr, N, p);
+        check(peakOf(primary) == 0.0f, "Same-device Hear Myself OFF outputs strictly zero voice");
+
+        mixVoiceAndClips(voice.data(), clips.data(), primary.data(), nullptr, N, p);
+        check(std::fabs(primary[10] - 0.16f) < 0.001f, "Same-device Hear Myself OFF still plays soundboard clips at monitor volume");
+    }
+
+    // 2. Same device (Headphones == Fallback), Hear Myself ON -> voice + clips at monitor volume
+    {
+        RouteParams p;
+        p.usingSameDeviceForMonitor = true;
+        p.separateMonitor = false;
+        p.hearGainStart = 1.0f;
+        p.hearGainEnd = 1.0f;
+        p.monVolStart = 0.5f;
+        p.monVolEnd = 0.5f;
+        mixVoiceAndClips(voice.data(), clips.data(), primary.data(), nullptr, N, p);
+        check(std::fabs(primary[10] - 0.35f) < 0.001f, "Same-device Hear Myself ON outputs voice + clips scaled by monitor volume");
+    }
+
+    // 3. Separate monitor (Virtual Cable + Headphones), Hear Myself OFF -> Discord gets voice+clips, headphones get clips only
+    {
+        RouteParams p;
+        p.usingSameDeviceForMonitor = false;
+        p.separateMonitor = true;
+        p.hearGainStart = 0.0f;
+        p.hearGainEnd = 0.0f;
+        p.monVolStart = 0.75f;
+        p.monVolEnd = 0.75f;
+        mixVoiceAndClips(voice.data(), clips.data(), primary.data(), monitor.data(), N, p);
+        check(std::fabs(primary[10] - 0.70f) < 0.001f, "Separate-monitor Hear Myself OFF keeps full voice+clips on virtual cable");
+        check(std::fabs(monitor[10] - 0.15f) < 0.001f, "Separate-monitor Hear Myself OFF silences voice on headphones while keeping clips");
+    }
+
+    // 4. Separate monitor, Hear Myself ON -> both virtual cable and headphones get voice+clips
+    {
+        RouteParams p;
+        p.usingSameDeviceForMonitor = false;
+        p.separateMonitor = true;
+        p.hearGainStart = 1.0f;
+        p.hearGainEnd = 1.0f;
+        p.monVolStart = 0.5f;
+        p.monVolEnd = 0.5f;
+        mixVoiceAndClips(voice.data(), clips.data(), primary.data(), monitor.data(), N, p);
+        check(std::fabs(primary[10] - 0.70f) < 0.001f, "Separate-monitor Hear Myself ON keeps full voice+clips on virtual cable");
+        check(std::fabs(monitor[10] - 0.35f) < 0.001f, "Separate-monitor Hear Myself ON mirrors voice+clips to headphones");
+    }
+
+    // 5. DspChain bypass passes dry mic at unity 1.0x even if preset voiceVolume is 50%
+    {
+        tonebus::DspChain dsp;
+        dsp.prepare(48000.0f, 512);
+        auto drySig = makeSineMono(440.0f, 48000.0f, 4096, 0.4f);
+        std::vector<float> out(4096 * 2, 0.0f);
+        tonebus::FxParams fx;
+        fx.gateEnabled = false;
+        fx.voiceVolume = 50.0f;
+        dsp.process(drySig.data(), out.data(), 4096, fx, false /*voiceChangerEnabled*/, false /*micMuted*/);
+        const float expectedRms = 0.4f / std::sqrt(2.0f);
+        const float actualRms = rmsOf(out, 2048);
+        check(std::fabs(actualRms - expectedRms) < 0.02f, "DspChain bypass outputs unity-gain dry mic regardless of preset Voice Volume");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -378,6 +461,7 @@ int main() {
     testEmbeddedFonts();
     testDriverEndpointClassification();
     testPurgeSafetyValidator();
+    testAudioRoutingAndBypass();
     if (g_failed == 0) {
         std::cout << "\nALL TESTS PASSED\n";
         return 0;

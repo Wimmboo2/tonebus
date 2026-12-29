@@ -1,4 +1,5 @@
 #include "audio_engine.h"
+#include "../core/audio_routing.h"
 #include "../platform/driver_mgr.h"
 
 #include <algorithm>
@@ -132,7 +133,7 @@ RealAudioEngine::RealAudioEngine(std::string explicitConfigDir,
     state_.activeNav = NavSection::Voicebox;
 
     initAudioContext();
-    enumerateDevices();
+    enumerateDevices(true);
     store_.loadAll(state_);
     recomputeConflicts();
     syncHotkeyStrings();
@@ -162,10 +163,11 @@ RealAudioEngine::RealAudioEngine(std::string explicitConfigDir,
     }
 
     rtMonoIn_.assign(4096, 0.0f);
-    rtMixBuf_.assign(4096 * 2, 0.0f);
+    rtVoiceBuf_.assign(4096 * 2, 0.0f);
+    rtClipBuf_.assign(4096 * 2, 0.0f);
+    rtMonBuf_.assign(4096 * 2, 0.0f);
 
     queueAllClipsForDecode();
-    pushFxToAudio();
     restartStreams();
 
     if (startupCb_) {
@@ -207,7 +209,7 @@ void RealAudioEngine::shutdownAudioContext() {
     }
 }
 
-void RealAudioEngine::enumerateDevices() {
+void RealAudioEngine::enumerateDevices(bool applyDefaults) {
     captureDevs_.clear();
     playbackDevs_.clear();
     state_.driver.inputDevices.clear();
@@ -227,6 +229,7 @@ void RealAudioEngine::enumerateDevices() {
                 const auto kind = driver_mgr::classifyEndpointName(e.name);
                 e.isVirtualTonebus = (kind == driver_mgr::EndpointKind::TonebusVirtual);
                 e.isVbCable = (kind == driver_mgr::EndpointKind::VbCable);
+                e.isDefault = (pCap[i].isDefault != 0);
                 std::memcpy(e.rawId, &pCap[i].id, std::min(sizeof(e.rawId), sizeof(pCap[i].id)));
                 captureDevs_.push_back(e);
                 state_.driver.inputDevices.push_back(e.name);
@@ -237,6 +240,7 @@ void RealAudioEngine::enumerateDevices() {
                 const auto kind = driver_mgr::classifyEndpointName(e.name);
                 e.isVirtualTonebus = (kind == driver_mgr::EndpointKind::TonebusVirtual);
                 e.isVbCable = (kind == driver_mgr::EndpointKind::VbCable);
+                e.isDefault = (pPlay[i].isDefault != 0);
                 std::memcpy(e.rawId, &pPlay[i].id, std::min(sizeof(e.rawId), sizeof(pPlay[i].id)));
                 playbackDevs_.push_back(e);
                 state_.driver.monitorDevices.push_back(e.name);
@@ -246,6 +250,38 @@ void RealAudioEngine::enumerateDevices() {
     }
 
     const auto match = driver_mgr::detectVirtualCable(state_.driver.fallbackDevices, state_.driver.inputDevices);
+
+    if (applyDefaults) {
+        // Pick Windows default non-Tonebus capture device to avoid accidental feedback loops.
+        int defCap = -1;
+        for (size_t i = 0; i < captureDevs_.size(); ++i) {
+            if (captureDevs_[i].isDefault && !captureDevs_[i].isVirtualTonebus) { defCap = static_cast<int>(i); break; }
+        }
+        if (defCap < 0) {
+            for (size_t i = 0; i < captureDevs_.size(); ++i) {
+                if (!captureDevs_[i].isVirtualTonebus) { defCap = static_cast<int>(i); break; }
+            }
+        }
+        state_.driver.selectedInputIdx = std::max(0, defCap);
+
+        // Pick Windows default non-virtual playback device for Monitor Output.
+        int defMon = -1;
+        for (size_t i = 0; i < playbackDevs_.size(); ++i) {
+            if (playbackDevs_[i].isDefault && !playbackDevs_[i].isVirtualTonebus && !playbackDevs_[i].isVbCable) {
+                defMon = static_cast<int>(i);
+                break;
+            }
+        }
+        if (defMon < 0) {
+            for (size_t i = 0; i < playbackDevs_.size(); ++i) {
+                if (playbackDevs_[i].isDefault) { defMon = static_cast<int>(i); break; }
+            }
+        }
+        state_.driver.selectedMonitorIdx = std::max(0, defMon);
+
+        // Default Fallback Output to detected virtual cable if present, else same as Monitor Output.
+        state_.driver.selectedFallbackIdx = (match.playbackIdx >= 0) ? match.playbackIdx : state_.driver.selectedMonitorIdx;
+    }
 
     if (state_.driver.inputDevices.empty()) {
         state_.driver.inputDevices.push_back("No capture device found");
@@ -350,7 +386,14 @@ void RealAudioEngine::restartStreams() {
 
     if (hasPlay && state_.driver.usingFallback) {
         state_.driver.virtualDeviceName = playbackDevs_[outIdx].name;
+        state_.driver.virtualRenderName = playbackDevs_[outIdx].name;
     }
+
+    // Streams are stopped right now, so initialize RT monitor ramps cleanly without race.
+    rtHearMyself_ = state_.hearMyself;
+    rtMonitorVol_ = clamp01(state_.monitorVolume / 100.0f);
+    rtHearSmooth_ = rtHearMyself_ ? 1.0f : 0.0f;
+    rtMonVolSmooth_ = rtMonitorVol_;
 
     ma_device_id capId{};
     ma_device_id outId{};
@@ -478,6 +521,7 @@ void RealAudioEngine::drainAudioCommands() noexcept {
             case AudioCmdType::StopAll:
                 mixer_.stopAll();
                 rtToneSamplesLeft_ = 0;
+                atomToneActive_.store(0, std::memory_order_relaxed);
                 break;
             case AudioCmdType::SetClipGain:
                 mixer_.setClipGain(cmd.clipSlot, cmd.floatVal);
@@ -506,11 +550,31 @@ void RealAudioEngine::onPrimaryAudio(float* outStereo,
     drainAudioCommands();
 
     const uint32_t maxChunk = static_cast<uint32_t>(std::min<size_t>(rtMonoIn_.size(), 2048));
+    const float sr = static_cast<float>(std::max(8000, state_.driver.sampleRateHz));
+    const float rampDenom = std::max(1.0f, sr * 0.005f);  // 5 ms smooth anti-click ramp
     uint32_t offset = 0;
     float micSumSq = 0.0f;
     float micPeak = 0.0f;
     float outSumSq = 0.0f;
     float outPeak = 0.0f;
+
+    auto addTestTone = [&](float* stereoBuf, uint32_t chunkFrames) {
+        if (rtToneSamplesLeft_ <= 0) return;
+        const float inc = kTwoPi * 440.0f / sr;
+        for (uint32_t i = 0; i < chunkFrames; ++i) {
+            if (rtToneSamplesLeft_ <= 0) break;
+            const float elapsed = static_cast<float>(rtToneTotalSamples_ - rtToneSamplesLeft_);
+            const float envIn = std::min(1.0f, elapsed / (sr * 0.04f));
+            const float envOut = std::min(1.0f, static_cast<float>(rtToneSamplesLeft_) / (sr * 0.08f));
+            const float tone = std::sin(rtTonePhase_) * 0.22f * envIn * envOut * rtMonVolSmooth_;
+            rtTonePhase_ += inc;
+            if (rtTonePhase_ >= kTwoPi) rtTonePhase_ -= kTwoPi;
+            stereoBuf[i * 2]     += tone;
+            stereoBuf[i * 2 + 1] += tone;
+            rtToneSamplesLeft_--;
+        }
+        if (rtToneSamplesLeft_ == 0) atomToneActive_.store(0, std::memory_order_relaxed);
+    };
 
     while (offset < frameCount) {
         const uint32_t chunk = std::min<uint32_t>(maxChunk, frameCount - offset);
@@ -532,52 +596,63 @@ void RealAudioEngine::onPrimaryAudio(float* outStereo,
             std::memset(rtMonoIn_.data(), 0, chunk * sizeof(float));
         }
 
-        // 5-stage DSP voice chain
-        dsp_.process(rtMonoIn_.data(), rtMixBuf_.data(), static_cast<int>(chunk),
+        // 5-stage DSP voice chain into dedicated voice stereo buffer.
+        dsp_.process(rtMonoIn_.data(), rtVoiceBuf_.data(), static_cast<int>(chunk),
                      rtFx_, rtVoiceChanger_, rtMicMuted_);
 
-        // Add polyphonic soundboard clips (zero allocations)
-        mixer_.mixAdd(rtMixBuf_.data(), static_cast<int>(chunk));
+        // Mix polyphonic soundboard clips into dedicated clips stereo buffer (zero allocations).
+        std::memset(rtClipBuf_.data(), 0, chunk * 2 * sizeof(float));
+        mixer_.mixAdd(rtClipBuf_.data(), static_cast<int>(chunk));
 
-        // Transparent soft-knee limiter at -0.5 dBFS
-        DspChain::applySoftLimiter(rtMixBuf_.data(), static_cast<int>(chunk));
+        // Smooth Hear Myself & Monitor Volume transitions to avoid clicks/pops.
+        const float targetHear = rtHearMyself_ ? 1.0f : 0.0f;
+        const float targetMonVol = rtMonitorVol_;
+        const float alpha = std::min(1.0f, static_cast<float>(chunk) / rampDenom);
+        const float hearEnd = (std::fabs(targetHear - rtHearSmooth_) < 0.001f)
+            ? targetHear
+            : (rtHearSmooth_ + (targetHear - rtHearSmooth_) * alpha);
+        const float monVolEnd = (std::fabs(targetMonVol - rtMonVolSmooth_) < 0.001f)
+            ? targetMonVol
+            : (rtMonVolSmooth_ + (targetMonVol - rtMonVolSmooth_) * alpha);
 
-        // Write primary output (Virtual / Fallback Output)
+        routing::RouteParams rp;
+        rp.usingSameDeviceForMonitor = usingSameDeviceForMonitor_;
+        rp.separateMonitor = separateMonitor_;
+        rp.hearGainStart = rtHearSmooth_;
+        rp.hearGainEnd = hearEnd;
+        rp.monVolStart = rtMonVolSmooth_;
+        rp.monVolEnd = monVolEnd;
+
         float* dst = outStereo + offset * 2;
-        std::memcpy(dst, rtMixBuf_.data(), chunk * 2 * sizeof(float));
+        routing::mixVoiceAndClips(rtVoiceBuf_.data(),
+                                  rtClipBuf_.data(),
+                                  dst,
+                                  separateMonitor_ ? rtMonBuf_.data() : nullptr,
+                                  chunk,
+                                  rp);
+        rtHearSmooth_ = hearEnd;
+        rtMonVolSmooth_ = monVolEnd;
 
-        // Measure output RMS / peak
+        // Transparent soft-knee limiter at -0.5 dBFS.
+        DspChain::applySoftLimiter(dst, static_cast<int>(chunk));
+        if (separateMonitor_) {
+            DspChain::applySoftLimiter(rtMonBuf_.data(), static_cast<int>(chunk));
+        }
+
+        // Route Test Tone strictly to Monitor Output (never leaks into Virtual Cable / Discord when separateMonitor_ is true).
+        if (separateMonitor_) {
+            addTestTone(rtMonBuf_.data(), chunk);
+            monitorRing_.writeStereo(rtMonBuf_.data(), chunk);
+        } else if (usingSameDeviceForMonitor_) {
+            addTestTone(dst, chunk);
+        }
+
+        // Measure actual primary output RMS / peak.
         for (uint32_t i = 0; i < chunk * 2; ++i) {
-            const float v = rtMixBuf_[i];
+            const float v = dst[i];
             outSumSq += v * v;
             const float av = std::fabs(v);
             if (av > outPeak) outPeak = av;
-        }
-
-        // Monitor routing:
-        if (separateMonitor_) {
-            // Send mixed audio to separate monitor ring buffer (drift-safe).
-            if (rtHearMyself_) {
-                for (uint32_t i = 0; i < chunk * 2; ++i) rtMixBuf_[i] *= rtMonitorVol_;
-                monitorRing_.writeStereo(rtMixBuf_.data(), chunk);
-            }
-        } else if (usingSameDeviceForMonitor_ && rtToneSamplesLeft_ > 0) {
-            // Mix test tone directly into shared monitor/output device (prevents double playback).
-            const float sr = static_cast<float>(std::max(8000, state_.driver.sampleRateHz));
-            const float inc = kTwoPi * 440.0f / sr;
-            for (uint32_t i = 0; i < chunk; ++i) {
-                if (rtToneSamplesLeft_ <= 0) break;
-                const float elapsed = static_cast<float>(rtToneTotalSamples_ - rtToneSamplesLeft_);
-                const float envIn = std::min(1.0f, elapsed / (sr * 0.04f));
-                const float envOut = std::min(1.0f, static_cast<float>(rtToneSamplesLeft_) / (sr * 0.08f));
-                const float tone = std::sin(rtTonePhase_) * 0.22f * envIn * envOut * rtMonitorVol_;
-                rtTonePhase_ += inc;
-                if (rtTonePhase_ >= kTwoPi) rtTonePhase_ -= kTwoPi;
-                dst[i * 2]     += tone;
-                dst[i * 2 + 1] += tone;
-                rtToneSamplesLeft_--;
-            }
-            if (rtToneSamplesLeft_ == 0) atomToneActive_.store(0, std::memory_order_relaxed);
         }
 
         offset += chunk;
@@ -593,31 +668,8 @@ void RealAudioEngine::onPrimaryAudio(float* outStereo,
 
 void RealAudioEngine::onMonitorAudio(float* outStereo, uint32_t frameCount) {
     if (!outStereo || frameCount == 0) return;
-
-    if (rtHearMyself_) {
-        monitorRing_.readStereoDriftSafe(outStereo, frameCount, 1024);
-    } else {
-        std::memset(outStereo, 0, frameCount * 2 * sizeof(float));
-        monitorRing_.reset();
-    }
-
-    if (rtToneSamplesLeft_ > 0) {
-        const float sr = static_cast<float>(std::max(8000, state_.driver.sampleRateHz));
-        const float inc = kTwoPi * 440.0f / sr;
-        for (uint32_t i = 0; i < frameCount; ++i) {
-            if (rtToneSamplesLeft_ <= 0) break;
-            const float elapsed = static_cast<float>(rtToneTotalSamples_ - rtToneSamplesLeft_);
-            const float envIn = std::min(1.0f, elapsed / (sr * 0.04f));
-            const float envOut = std::min(1.0f, static_cast<float>(rtToneSamplesLeft_) / (sr * 0.08f));
-            const float tone = std::sin(rtTonePhase_) * 0.22f * envIn * envOut * rtMonitorVol_;
-            rtTonePhase_ += inc;
-            if (rtTonePhase_ >= kTwoPi) rtTonePhase_ -= kTwoPi;
-            outStereo[i * 2]     += tone;
-            outStereo[i * 2 + 1] += tone;
-            rtToneSamplesLeft_--;
-        }
-        if (rtToneSamplesLeft_ == 0) atomToneActive_.store(0, std::memory_order_relaxed);
-    }
+    // Pure single-consumer read from drift-safe monitor ring buffer (zero shared mutable state with Thread 1).
+    monitorRing_.readStereoDriftSafe(outStereo, frameCount, 1024);
 }
 
 void RealAudioEngine::pushFxToAudio() {

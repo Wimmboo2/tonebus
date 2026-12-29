@@ -147,6 +147,11 @@ std::string ConfigStore::resolveDefaultDir(bool forcePortable) const {
         return (fs::path(exeDir_) / "data").string();
     }
 #ifdef _WIN32
+    if (const wchar_t* wAppdata = _wgetenv(L"APPDATA")) {
+        if (wAppdata[0] != L'\0') {
+            return wideToUtf8((fs::path(wAppdata) / L"tonebus").wstring());
+        }
+    }
     if (const char* appdata = std::getenv("APPDATA")) {
         if (appdata[0] != '\0') {
             return (fs::path(appdata) / "tonebus").string();
@@ -230,7 +235,11 @@ bool ConfigStore::writeAtomic(const std::string& path, const std::string& conten
 }
 
 bool ConfigStore::readTextFile(const std::string& path, std::string& out) const {
+#ifdef _WIN32
+    std::ifstream in(fs::path(utf8ToWide(path)), std::ios::binary);
+#else
     std::ifstream in(path, std::ios::binary);
+#endif
     if (!in) return false;
     std::ostringstream ss;
     ss << in.rdbuf();
