@@ -1,3 +1,4 @@
+#include <initguid.h>
 #include "common.h"
 #include "ringbuffer.h"
 #include "miniport_topology.h"
