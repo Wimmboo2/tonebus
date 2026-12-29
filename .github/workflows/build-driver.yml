@@ -127,7 +127,10 @@ jobs:
           if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
 
           & $inf2cat.FullName /driver:"$pkgDir" /os:10_VB_X64 /uselocaltime /verbose
-          if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed (exit $LASTEXITCODE)" }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error title=Inf2Cat::Inf2Cat failed with exit $LASTEXITCODE"
+            throw "Inf2Cat failed (exit $LASTEXITCODE)"
+          }
 
           $signtool = Get-ChildItem -Path "driver\packages" -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1

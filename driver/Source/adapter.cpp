@@ -31,7 +31,7 @@ NTSTATUS InstallSubdevice(
 
     status = port->Init(DeviceObject, Irp, miniport, nullptr, nullptr);
     if (NT_SUCCESS(status)) {
-        status = PcRegisterSubdevice(DeviceObject, Name, port);
+        status = PcRegisterSubdevice(DeviceObject, const_cast<PWSTR>(Name), port);
     }
     miniport->Release();
     port->Release();
