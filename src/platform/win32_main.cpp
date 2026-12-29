@@ -538,16 +538,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int) {
     cbs.onHotkeyCaptureChanged = [](bool active) { g_hotkeyCapture = active; };
     cbs.onRequestFullUninstall = [exeDir](bool deleteBinaries) {
         if (!g_engine) return;
-        std::string err;
+        std::string msg;
         // Launch helper BEFORE stopping tonebus so if user declines UAC we keep running seamlessly.
         // Helper waits on --wait-pid before touching any files or driver nodes.
-        if (tonebus::driver_mgr::launchFullPurge(exeDir, g_engine->configBaseDir(), deleteBinaries, err)) {
+        if (tonebus::driver_mgr::launchFullPurge(exeDir, g_engine->configBaseDir(), deleteBinaries, msg)) {
             g_hotkeys.clear();
             g_engine->shutdownForExit(true /*skipSave*/);
             removeTrayIcon(g_hwnd);
             g_running = false;
-        } else if (!err.empty()) {
-            MessageBoxA(g_hwnd, err.c_str(), "tonebus Uninstall", MB_OK | MB_ICONINFORMATION);
+            if (!msg.empty()) {
+                MessageBoxA(g_hwnd, msg.c_str(), "tonebus Uninstall", MB_OK | MB_ICONINFORMATION);
+            }
+        } else if (!msg.empty()) {
+            MessageBoxA(g_hwnd, msg.c_str(), "tonebus Uninstall", MB_OK | MB_ICONINFORMATION);
         }
     };
     ui.setWindowCallbacks(std::move(cbs));

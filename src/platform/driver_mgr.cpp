@@ -210,22 +210,6 @@ bool runElevatedAndWait(const std::filesystem::path& exe,
     return true;
 }
 
-void scheduleSelfDeleteExe(const std::wstring& targetExe) {
-    const std::wstring cmd =
-        L"cmd.exe /C timeout /t 1 /nobreak >nul & del /f /q \"" + targetExe + L"\"";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi{};
-    std::wstring mutCmd = cmd;
-    if (CreateProcessW(nullptr, mutCmd.data(), nullptr, nullptr, FALSE,
-                       CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-}
-
 }  // namespace
 
 bool runDriverAction(const std::string& exeDir,
@@ -325,8 +309,8 @@ bool launchInstallerIfPresent(const std::string& exeDir, std::string& outMessage
 bool launchFullPurge(const std::string& exeDir,
                      const std::string& appDataDir,
                      bool deleteBinaries,
-                     std::string& outError) {
-    outError.clear();
+                     std::string& outMessage) {
+    outMessage.clear();
 
     // Remove startup entry in user space first.
     setLaunchAtStartup(false);
@@ -351,13 +335,13 @@ bool launchFullPurge(const std::string& exeDir,
         sei.nShow = SW_HIDE;
 
         if (!ShellExecuteExW(&sei)) {
-            outError = "Uninstall cancelled (administrator permission declined).";
+            outMessage = "Uninstall cancelled (administrator permission declined).";
             return false;
         }
         return true;
     }
 
-    // No elevated helper present: perform safe user-space cleanup directly.
+    // No elevated helper present: perform safe user-space cleanup directly (no cmd.exe spawning).
     std::error_code ec;
     if (!appDataDir.empty() && purge_safety::isSafeAppDataPurgePath(appDataDir)) {
         std::filesystem::remove_all(std::filesystem::path(appDataDir), ec);
@@ -378,11 +362,10 @@ bool launchFullPurge(const std::string& exeDir,
     }
 
     if (deleteBinaries) {
-        wchar_t exePath[MAX_PATH * 4]{};
-        const DWORD len = GetModuleFileNameW(nullptr, exePath, static_cast<DWORD>(sizeof(exePath) / sizeof(exePath[0])));
-        if (len > 0) {
-            scheduleSelfDeleteExe(std::wstring(exePath, len));
-        }
+        outMessage = "Settings, presets, and startup entry have been removed.\n"
+                     "You can now delete tonebus.exe to complete removal.";
+    } else {
+        outMessage = "Settings, presets, and startup entry have been removed.";
     }
     return true;
 }

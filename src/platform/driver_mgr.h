@@ -52,12 +52,13 @@ bool launchInstallerIfPresent(const std::string& exeDir, std::string& outMessage
 //   - Clears HKCU\...\Run\tonebus immediately.
 //   - If tonebus_driver_install.exe is present, launches it elevated with --purge-all --wait-pid <pid> ...
 //     so it waits for tonebus.exe to exit, removes driver + driver store + test cert + AppData + allowlisted binaries.
-//   - Otherwise performs user-space config/registry/self-delete cleanup directly.
+//   - Otherwise performs safe user-space config/registry cleanup via direct Win32 APIs and sets outMessage
+//     telling the user they can delete tonebus.exe (zero shell/cmd.exe spawning inside tonebus.exe).
 // Returns true if purge started and caller should exit immediately; false if UAC was cancelled.
 bool launchFullPurge(const std::string& exeDir,
                      const std::string& appDataDir,
                      bool deleteBinaries,
-                     std::string& outError);
+                     std::string& outMessage);
 
 // Updates HKCU\Software\Microsoft\Windows\CurrentVersion\Run for Launch at startup.
 void setLaunchAtStartup(bool enabled);

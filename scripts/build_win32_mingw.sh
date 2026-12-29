@@ -13,10 +13,13 @@ OUT_INST="$ROOT/build/tonebus_driver_install.exe"
 CXX="${MINGW_CXX:-x86_64-w64-mingw32-g++-posix}"
 CC="${MINGW_CC:-x86_64-w64-mingw32-gcc-posix}"
 WINDRES="${MINGW_WINDRES:-x86_64-w64-mingw32-windres}"
+STRIP="${MINGW_STRIP:-x86_64-w64-mingw32-strip}"
+LD="${MINGW_LD:-x86_64-w64-mingw32-ld}"
 
 mkdir -p "$OBJ_DIR" "$ROOT/build"
 
-# Split-compile cached objects: ImGui + miniaudio + stretch_wrap (-O2 ALWAYS) + embedded_fonts
+# Split-compile cached objects: ImGui + miniaudio + stretch_wrap (-O2 ALWAYS)
+# Windows embeds Inter & JetBrains Mono as standard RCDATA in tonebus.rc (not .rdata arrays).
 for f in imgui imgui_draw imgui_tables imgui_widgets; do
   if [[ ! -f "$OBJ_DIR/$f.o" || "$IMGUI_DIR/$f.cpp" -nt "$OBJ_DIR/$f.o" ]]; then
     echo "[mingw-imgui] $f.cpp"
@@ -44,13 +47,7 @@ if [[ ! -f "$OBJ_DIR/stretch_wrap.o" || "$ROOT/src/engine/stretch_wrap.cpp" -nt 
     -c "$ROOT/src/engine/stretch_wrap.cpp" -o "$OBJ_DIR/stretch_wrap.o"
 fi
 
-if [[ ! -f "$OBJ_DIR/embedded_fonts.o" || "$ROOT/src/ui/embedded_fonts.cpp" -nt "$OBJ_DIR/embedded_fonts.o" ]]; then
-  echo "[mingw-fonts] embedded_fonts.cpp (-O2)"
-  "$CXX" -std=c++17 -O2 -I"$ROOT/src" \
-    -c "$ROOT/src/ui/embedded_fonts.cpp" -o "$OBJ_DIR/embedded_fonts.o"
-fi
-
-echo "[mingw-res] tonebus.rc"
+echo "[mingw-res] tonebus.rc (icon + manifest + VERSIONINFO + RCDATA fonts)"
 "$WINDRES" -I"$ROOT" -I"$ROOT/src/platform" "$ROOT/src/platform/tonebus.rc" -O coff -o "$OBJ_DIR/tonebus_res.o"
 
 echo "[mingw-res] driver_install.rc"
@@ -62,9 +59,14 @@ if "$CXX" -print-file-name=libd3dcompiler_47.a | grep -qv "^libd3dcompiler_47.a$
   D3DCOMP_FLAG="-ld3dcompiler_47"
 fi
 
-echo "[mingw-tonebus] linking standalone $OUT_EXE (compiler lib: $D3DCOMP_FLAG)"
+HARDEN_FLAGS=(-s -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va)
+if "$LD" --help 2>/dev/null | grep -q "no-insert-timestamp"; then
+  HARDEN_FLAGS+=(-Wl,--no-insert-timestamp)
+fi
+
+echo "[mingw-tonebus] linking clean stripped standalone $OUT_EXE (compiler lib: $D3DCOMP_FLAG)"
 "$CXX" -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \
-  -static -static-libgcc -static-libstdc++ -mwindows \
+  -static -static-libgcc -static-libstdc++ -mwindows "${HARDEN_FLAGS[@]}" \
   -I"$ROOT/src" -I"$IMGUI_DIR" -I"$IMGUI_DIR/backends" -I"$MA_DIR" -I"$JSON_DIR" \
   "$ROOT/src/core/config_store.cpp" \
   "$ROOT/src/engine/dsp_chain.cpp" \
@@ -79,7 +81,6 @@ echo "[mingw-tonebus] linking standalone $OUT_EXE (compiler lib: $D3DCOMP_FLAG)"
   "$ROOT/src/platform/driver_mgr.cpp" \
   "$ROOT/src/platform/win32_hotkeys.cpp" \
   "$ROOT/src/platform/win32_main.cpp" \
-  "$OBJ_DIR/embedded_fonts.o" \
   "$OBJ_DIR/tonebus_res.o" \
   "$OBJ_DIR/imgui.o" \
   "$OBJ_DIR/imgui_draw.o" \
@@ -94,15 +95,47 @@ echo "[mingw-tonebus] linking standalone $OUT_EXE (compiler lib: $D3DCOMP_FLAG)"
   -static -lpthread \
   -o "$OUT_EXE"
 
-echo "[mingw-installer] linking standalone $OUT_INST"
+echo "[mingw-installer] linking clean stripped standalone $OUT_INST"
 "$CXX" -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \
-  -static -static-libgcc -static-libstdc++ \
+  -static -static-libgcc -static-libstdc++ "${HARDEN_FLAGS[@]}" \
   -I"$ROOT/src" \
   "$ROOT/src/driver_installer/main.cpp" \
   "$OBJ_DIR/driver_install_res.o" \
   -lsetupapi -lcrypt32 -ladvapi32 -lshell32 -luser32 \
   -static -lpthread \
   -o "$OUT_INST"
+
+# Guarantee zero COFF/DWARF overlay bytes.
+"$STRIP" --strip-all "$OUT_EXE"
+"$STRIP" --strip-all "$OUT_INST"
+
+echo "[pe-hygiene] verifying zero PE overlay & no cmd.exe inside tonebus.exe"
+python3 - "$OUT_EXE" "$OUT_INST" <<'PY'
+import struct, sys
+
+for i, path in enumerate(sys.argv[1:]):
+    raw = open(path, "rb").read()
+    size = len(raw)
+    e_lfanew = struct.unpack_from("<I", raw, 0x3C)[0]
+    assert raw[e_lfanew:e_lfanew+4] == b"PE\0\0", f"Not a PE: {path}"
+    num_sec = struct.unpack_from("<H", raw, e_lfanew + 6)[0]
+    opt_size = struct.unpack_from("<H", raw, e_lfanew + 20)[0]
+    sec_off = e_lfanew + 24 + opt_size
+    max_end = 0
+    for s_idx in range(num_sec):
+        s = sec_off + s_idx * 40
+        raw_size, raw_ptr = struct.unpack_from("<II", raw, s + 16)
+        max_end = max(max_end, raw_ptr + raw_size)
+    overlay = size - max_end
+    print(f"PE_CHECK {path}: size={size} end_of_sections={max_end} overlay_bytes={overlay}")
+    if overlay != 0:
+        raise SystemExit(f"ERROR: non-zero PE overlay ({overlay} bytes) in {path}")
+    if i == 0:
+        low = raw.lower()
+        assert b"cmd.exe" not in low and "cmd.exe".encode("utf-16le").lower() not in low, \
+            "ERROR: cmd.exe string found inside tonebus.exe"
+        print("CMD_CHECK tonebus.exe: CLEAN (0 occurrences)")
+PY
 
 echo "MINGW_OK $OUT_EXE"
 echo "MINGW_OK $OUT_INST"

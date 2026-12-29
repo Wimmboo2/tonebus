@@ -1,6 +1,7 @@
 name: Build Driver
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -11,45 +12,105 @@ on:
 jobs:
   build-wdk-x64:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Locate MSBuild and install WDK if missing
+      - name: Setup MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup NuGet CLI
+        uses: NuGet/setup-nuget@v2
+
+      - name: Restore WDK and Windows SDK NuGet packages
+        shell: pwsh
         run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
-          Write-Host "VS Path: $vsPath"
-          if (-not (Test-Path "C:\Program Files (x86)\Windows Kits\10\Include\*\km\ntddk.h")) {
-            Write-Host "Installing Windows Driver Kit..."
-            winget install --id Microsoft.WindowsWDK.10.0.22621 --silent --accept-package-agreements --accept-source-agreements
+          New-Item -ItemType Directory -Force -Path "driver\packages" | Out-Null
+          nuget install Microsoft.Windows.WDK.x64 -ExcludeVersion -OutputDirectory "driver\packages"
+          nuget install Microsoft.Windows.SDK.CPP.x64 -ExcludeVersion -OutputDirectory "driver\packages"
+          nuget install Microsoft.Windows.SDK.CPP -ExcludeVersion -OutputDirectory "driver\packages"
+
+      - name: Compile and link TonebusAudio.sys (Release|x64)
+        shell: pwsh
+        run: |
+          $wdkRoot = (Resolve-Path "driver\packages\Microsoft.Windows.WDK.x64\c").Path
+          $sdkRoot = (Resolve-Path "driver\packages\Microsoft.Windows.SDK.CPP\c").Path
+          $sdkVer = (Get-ChildItem "$wdkRoot\Include" -Directory | Sort-Object Name -Descending | Select-Object -First 1).Name
+          Write-Host "WDK Include version: $sdkVer"
+
+          $incKm = "$wdkRoot\Include\$sdkVer\km"
+          $incKmCrt = "$wdkRoot\Include\$sdkVer\km\crt"
+          $incSharedWdk = "$wdkRoot\Include\$sdkVer\shared"
+          $incSharedSdk = "$sdkRoot\Include\$sdkVer\shared"
+          $incUcrt = "$sdkRoot\Include\$sdkVer\ucrt"
+          $libKm = "$wdkRoot\Lib\$sdkVer\km\x64"
+
+          $objDir = "driver\build\obj"
+          $outDir = "driver\build\Release\x64"
+          New-Item -ItemType Directory -Force -Path $objDir, $outDir | Out-Null
+
+          $cflags = @(
+            "/nologo", "/kernel", "/O2", "/Oi", "/W3", "/GS", "/Gz", "/Zp8",
+            "/EHs-c-", "/GR-", "/Zc:wchar_t", "/Zc:forScope",
+            "/D_AMD64_", "/DAMD64", "/D_WIN64", "/DPOOL_NX_OPTIN=1",
+            "/D_WIN32_WINNT=0x0A00", "/DNTDDI_VERSION=0x0A00000B",
+            "/I$incKm", "/I$incKmCrt", "/I$incSharedWdk", "/I$incSharedSdk", "/I$incUcrt",
+            "/Idriver\Source"
+          )
+
+          foreach ($src in @("adapter.cpp", "miniport_topology.cpp", "miniport_wavert.cpp")) {
+            Write-Host "[WDK cl] $src"
+            & cl.exe @cflags /c "driver\Source\$src" "/Fo$objDir\$($src -replace '\.cpp$','.obj')"
+            if ($LASTEXITCODE -ne 0) { throw "Failed compiling $src (exit $LASTEXITCODE)" }
           }
-          "MSBUILD_PATH=$vsPath\MSBuild\Current\Bin\MSBuild.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Build TonebusAudio.sys (Release|x64)
-        run: |
-          & "$env:MSBUILD_PATH" driver\TonebusAudio.sln /p:Configuration=Release /p:Platform=x64 /p:DriverTargetPlatform=Universal /p:TargetVersion=Windows10 /m
+          $linkArgs = @(
+            "/NOLOGO", "/DRIVER", "/SUBSYSTEM:NATIVE,10.00",
+            "/ENTRY:GsDriverEntry", "/NODEFAULTLIB",
+            "/OPT:REF", "/OPT:ICF", "/INTEGRITYCHECK", "/RELEASE",
+            "/DYNAMICBASE", "/NXCOMPAT", "/MACHINE:X64",
+            "/LIBPATH:$libKm",
+            "/OUT:$outDir\TonebusAudio.sys",
+            "$objDir\adapter.obj",
+            "$objDir\miniport_topology.obj",
+            "$objDir\miniport_wavert.obj",
+            "portcls.lib", "stdunk.lib", "ntoskrnl.lib", "hal.lib", "BufferOverflowFastFailK.lib"
+          )
+          Write-Host "[WDK link] TonebusAudio.sys"
+          & link.exe @linkArgs
+          if ($LASTEXITCODE -ne 0) { throw "Failed linking TonebusAudio.sys (exit $LASTEXITCODE)" }
+          Get-Item "$outDir\TonebusAudio.sys" | Format-List Name, Length
 
-      - name: Stage package, Inf2Cat, and test-sign
+      - name: Stage INF, generate catalog with Inf2Cat, and test-sign
+        shell: pwsh
         run: |
           $pkgDir = "dist_driver"
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
 
-          $sys = Get-ChildItem -Path "driver" -Recurse -Filter "TonebusAudio.sys" | Select-Object -First 1
-          if (-not $sys) { throw "TonebusAudio.sys not produced by MSBuild" }
-          Copy-Item $sys.FullName -Destination "$pkgDir\TonebusAudio.sys" -Force
-          Copy-Item "driver\Package\TonebusAudio.inf" -Destination "$pkgDir\TonebusAudio.inf" -Force
+          Copy-Item "driver\build\Release\x64\TonebusAudio.sys" -Destination "$pkgDir\TonebusAudio.sys" -Force
+          $infText = Get-Content "driver\Package\TonebusAudio.inf" -Raw
+          $today = (Get-Date).ToUniversalTime().ToString("MM/dd/yyyy")
+          $infText = $infText -replace "DriverVer\s*=\s*[^,\r\n]+,", "DriverVer   = $today,"
+          Set-Content -Path "$pkgDir\TonebusAudio.inf" -Value $infText -NoNewline
 
-          $kitBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory |
-            Where-Object { Test-Path "$($_.FullName)\x64\signtool.exe" } |
-            Sort-Object Name -Descending | Select-Object -First 1
-          $inf2cat = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" | Select-Object -First 1
+          $inf2cat = Get-ChildItem -Path "driver\packages" -Recurse -Filter "Inf2Cat.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $inf2cat) {
+            $inf2cat = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
           if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
 
-          & $inf2cat.FullName /driver:"$pkgDir" /os:10_VB_X64 /verbose
+          & $inf2cat.FullName /driver:"$pkgDir" /os:10_VB_X64 /uselocaltime /verbose
+          if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed (exit $LASTEXITCODE)" }
+
+          $signtool = Get-ChildItem -Path "driver\packages" -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1
+          if (-not $signtool) {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match "\\x64\\" } | Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          if (-not $signtool) { throw "signtool.exe not found" }
 
           $cert = New-SelfSignedCertificate `
             -Type CodeSigningCert `
@@ -60,11 +121,12 @@ jobs:
           $pw = ConvertTo-SecureString -String "tonebus-ci-temp" -Force -AsPlainText
           Export-PfxCertificate -Cert $cert -FilePath "ci_test.pfx" -Password $pw | Out-Null
 
-          $signtool = "$($kitBin.FullName)\x64\signtool.exe"
-          & $signtool sign /f "ci_test.pfx" /p "tonebus-ci-temp" /fd SHA256 /t http://timestamp.digicert.com "$pkgDir\TonebusAudio.sys" "$pkgDir\TonebusAudio.cat"
+          & $signtool.FullName sign /f "ci_test.pfx" /p "tonebus-ci-temp" /fd SHA256 "$pkgDir\TonebusAudio.sys" "$pkgDir\TonebusAudio.cat"
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed (exit $LASTEXITCODE)" }
           Remove-Item "ci_test.pfx" -Force
 
           Compress-Archive -Path "$pkgDir\*" -DestinationPath "tonebus-driver-x64-testsigned.zip" -Force
+          Get-Item "tonebus-driver-x64-testsigned.zip" | Format-List Name, Length
 
       - name: Upload test-signed driver package
         uses: actions/upload-artifact@v4

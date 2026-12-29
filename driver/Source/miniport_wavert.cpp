@@ -161,14 +161,13 @@ STDMETHODIMP CTonebusWaveRTStream::AllocateAudioBuffer(
     return STATUS_SUCCESS;
 }
 
-STDMETHODIMP CTonebusWaveRTStream::FreeAudioBuffer(PMDL AudioBufferMdl, ULONG) {
+STDMETHODIMP_(VOID) CTonebusWaveRTStream::FreeAudioBuffer(PMDL AudioBufferMdl, ULONG) {
     if (AudioBufferMdl) IoFreeMdl(AudioBufferMdl);
     if (m_dmaBuf) {
         ExFreePoolWithTag(m_dmaBuf, TONEBUS_POOL_TAG);
         m_dmaBuf = nullptr;
     }
     m_dmaSize = 0;
-    return STATUS_SUCCESS;
 }
 
 STDMETHODIMP CTonebusWaveRTStream::AllocateBufferWithNotification(
@@ -176,8 +175,8 @@ STDMETHODIMP CTonebusWaveRTStream::AllocateBufferWithNotification(
     return AllocateAudioBuffer(RequestedSize, AudioBufferMdl, ActualSize, OffsetFromFirstPage, CacheType);
 }
 
-STDMETHODIMP CTonebusWaveRTStream::FreeBufferWithNotification(PMDL AudioBufferMdl, ULONG BufferSize) {
-    return FreeAudioBuffer(AudioBufferMdl, BufferSize);
+STDMETHODIMP_(VOID) CTonebusWaveRTStream::FreeBufferWithNotification(PMDL AudioBufferMdl, ULONG BufferSize) {
+    FreeAudioBuffer(AudioBufferMdl, BufferSize);
 }
 
 STDMETHODIMP CTonebusWaveRTStream::RegisterNotificationEvent(PKEVENT NotificationEvent) {
@@ -190,17 +189,15 @@ STDMETHODIMP CTonebusWaveRTStream::UnregisterNotificationEvent(PKEVENT Notificat
     return STATUS_SUCCESS;
 }
 
-STDMETHODIMP CTonebusWaveRTStream::GetHWLatency(KSRTAUDIO_HWLATENCY* hwLatency) {
-    if (!hwLatency) return STATUS_INVALID_PARAMETER;
+STDMETHODIMP_(VOID) CTonebusWaveRTStream::GetHWLatency(KSRTAUDIO_HWLATENCY* hwLatency) {
+    if (!hwLatency) return;
     hwLatency->FifoSize = 0;
     hwLatency->ChipsetDelay = 0;
     hwLatency->CodecDelay = 0;
-    return STATUS_SUCCESS;
 }
 
 STDMETHODIMP CTonebusWaveRTStream::GetPositionRegister(KSRTAUDIO_HWREGISTER*) { return STATUS_UNSUCCESSFUL; }
 STDMETHODIMP CTonebusWaveRTStream::GetClockRegister(KSRTAUDIO_HWREGISTER*) { return STATUS_UNSUCCESSFUL; }
-STDMETHODIMP CTonebusWaveRTStream::GetClockRegisterWithNotification(KSRTAUDIO_HWREGISTER*) { return STATUS_UNSUCCESSFUL; }
 
 STDMETHODIMP CTonebusWaveRTStream::SetState(KSSTATE State) {
     m_state = State;

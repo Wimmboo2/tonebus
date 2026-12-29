@@ -4,6 +4,10 @@
 IDI_TONEBUS ICON "assets/tonebus.ico"
 1 24 "src/platform/tonebus.manifest"
 
+IDR_FONT_INTER_REG RCDATA "assets/fonts/Inter-Regular.ttf"
+IDR_FONT_INTER_MED RCDATA "assets/fonts/Inter-Medium.ttf"
+IDR_FONT_JETBRAINS RCDATA "assets/fonts/JetBrainsMono-Regular.ttf"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,5,0,0
  PRODUCTVERSION 0,5,0,0

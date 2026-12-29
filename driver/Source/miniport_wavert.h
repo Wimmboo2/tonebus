@@ -17,33 +17,8 @@ public:
         _In_ BOOLEAN Capture,
         _In_ PKSDATAFORMAT DataFormat);
 
-    STDMETHODIMP AllocateAudioBuffer(
-        _In_ ULONG RequestedSize,
-        _Out_ PMDL* AudioBufferMdl,
-        _Out_ ULONG* ActualSize,
-        _Out_ ULONG* OffsetFromFirstPage,
-        _Out_ MEMORY_CACHING_TYPE* CacheType) override;
-
-    STDMETHODIMP FreeAudioBuffer(_In_opt_ PMDL AudioBufferMdl, _In_ ULONG BufferSize) override;
-    STDMETHODIMP GetHWLatency(_Out_ KSRTAUDIO_HWLATENCY* hwLatency) override;
-    STDMETHODIMP GetPositionRegister(_Out_ KSRTAUDIO_HWREGISTER* Register) override;
-    STDMETHODIMP GetClockRegister(_Out_ KSRTAUDIO_HWREGISTER* Register) override;
-    STDMETHODIMP SetState(_In_ KSSTATE State) override;
-    STDMETHODIMP GetPosition(_Out_ PKSAUDIO_POSITION Position) override;
-    STDMETHODIMP SetFormat(_In_ PKSDATAFORMAT DataFormat) override;
-
-    STDMETHODIMP AllocateBufferWithNotification(
-        _In_ ULONG NotificationCount,
-        _In_ ULONG RequestedSize,
-        _Out_ PMDL* AudioBufferMdl,
-        _Out_ ULONG* ActualSize,
-        _Out_ ULONG* OffsetFromFirstPage,
-        _Out_ MEMORY_CACHING_TYPE* CacheType) override;
-
-    STDMETHODIMP FreeBufferWithNotification(_In_ PMDL AudioBufferMdl, _In_ ULONG BufferSize) override;
-    STDMETHODIMP RegisterNotificationEvent(_In_ PKEVENT NotificationEvent) override;
-    STDMETHODIMP UnregisterNotificationEvent(_In_ PKEVENT NotificationEvent) override;
-    STDMETHODIMP GetClockRegisterWithNotification(_Out_ KSRTAUDIO_HWREGISTER* Register);
+    IMP_IMiniportWaveRTStream;
+    IMP_IMiniportWaveRTStreamNotification;
 
     VOID OnTimerTick();
 
@@ -70,28 +45,7 @@ public:
     DEFINE_STD_CONSTRUCTOR(CTonebusWaveRT);
     ~CTonebusWaveRT() override;
 
-    STDMETHODIMP Init(
-        _In_ PUNKNOWN UnknownAdapter,
-        _In_ PRESOURCELIST ResourceList,
-        _In_ PPORTWAVERT Port) override;
-
-    STDMETHODIMP GetDescription(_Out_ PPCFILTER_DESCRIPTOR* Description) override;
-    STDMETHODIMP DataRangeIntersection(
-        _In_ ULONG PinId,
-        _In_ PKSDATARANGE DataRange,
-        _In_ PKSDATARANGE MatchingDataRange,
-        _In_ ULONG OutputBufferLength,
-        _Out_writes_bytes_to_opt_(OutputBufferLength, *ResultantFormatLength) PVOID ResultantFormat,
-        _Out_ PULONG ResultantFormatLength) override;
-
-    STDMETHODIMP NewStream(
-        _Out_ PMINIPORTWAVERTSTREAM* Stream,
-        _In_ PPORTWAVERTSTREAM PortStream,
-        _In_ ULONG Pin,
-        _In_ BOOLEAN Capture,
-        _In_ PKSDATAFORMAT DataFormat) override;
-
-    STDMETHODIMP GetDeviceDescription(_Out_ PDEVICE_DESCRIPTION DeviceDescription) override;
+    IMP_IMiniportWaveRT;
 
     VOID ConfigureEndpoint(TonebusKernelRingBuffer* ring, BOOLEAN isCapture) {
         m_ring = ring;

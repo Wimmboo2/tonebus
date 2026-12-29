@@ -20,8 +20,8 @@ Ultra-lightweight, open-source C++ voice changer and soundboard for Windows 10/1
 
 | File | Type | Size | Runtime DLLs |
 | --- | --- | ---: | --- |
-| `tonebus.exe` | Single-file GUI (`PE32+ x86-64`) | `6.54 MB` (`6,859,302` bytes) | Windows system DLLs only (`D3DCOMPILER_47`, `d3d11`, `dwmapi`, `PSAPI`, etc.) |
-| `tonebus_driver_install.exe` | Elevated UAC helper (`PE32+ x86-64`) | `3.14 MB` (`3,287,792` bytes) | Windows system DLLs only (`SETUPAPI`, `CRYPT32`, `SHELL32`, `ADVAPI32`, etc.) |
+| `tonebus.exe` | Single-file GUI (`PE32+ x86-64`, stripped, `RCDATA` fonts) | `3.85 MB` (`4,034,048` bytes) | Windows system DLLs only (`D3DCOMPILER_47`, `d3d11`, `dwmapi`, `PSAPI`, etc.) |
+| `tonebus_driver_install.exe` | Elevated UAC helper (`PE32+ x86-64`, stripped) | `1.09 MB` (`1,143,808` bytes) | Windows system DLLs only (`SETUPAPI`, `CRYPT32`, `SHELL32`, `ADVAPI32`, etc.) |
 
 ## Performance & Resource Footprint
 

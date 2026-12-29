@@ -1,5 +1,20 @@
 #include "theme.h"
+
+#ifdef _WIN32
+#ifndef WINVER
+#define WINVER 0x0601
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include "../platform/resource.h"
+#else
 #include "embedded_fonts.h"
+#endif
 
 #include <cstdio>
 #include <vector>
@@ -42,6 +57,33 @@ ImFont* loadFirstAvailable(ImGuiIO& io, const std::vector<const char*>& paths, f
     return nullptr;
 }
 
+#ifdef _WIN32
+ImFont* loadWin32RcDataFont(ImGuiIO& io,
+                            WORD resId,
+                            const std::vector<const char*>& fallbackPaths,
+                            float sizePx,
+                            bool mono) {
+    HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(resId), MAKEINTRESOURCEW(10) /*RT_RCDATA*/);
+    if (hRes) {
+        const DWORD sz = SizeofResource(nullptr, hRes);
+        HGLOBAL hData = LoadResource(nullptr, hRes);
+        if (hData && sz > 0) {
+            void* ptr = LockResource(hData);
+            if (ptr) {
+                ImFontConfig cfg;
+                cfg.OversampleH = 2;
+                cfg.OversampleV = 2;
+                cfg.PixelSnapH = true;
+                cfg.FontDataOwnedByAtlas = false;  // Resource memory owned by module image; never free()!
+                if (ImFont* f = io.Fonts->AddFontFromMemoryTTF(ptr, static_cast<int>(sz), sizePx, &cfg)) {
+                    return f;
+                }
+            }
+        }
+    }
+    return loadFirstAvailable(io, fallbackPaths, sizePx, mono);
+}
+#else
 ImFont* loadEmbeddedOrDisk(ImGuiIO& io,
                           const unsigned char* data,
                           std::size_t size,
@@ -61,6 +103,7 @@ ImFont* loadEmbeddedOrDisk(ImGuiIO& io,
     }
     return loadFirstAvailable(io, fallbackPaths, sizePx, mono);
 }
+#endif
 
 }  // namespace
 
@@ -89,6 +132,15 @@ ThemeFonts ThemeFonts::load() {
     };
 
     ThemeFonts fonts;
+#ifdef _WIN32
+    fonts.uiRegular  = loadWin32RcDataFont(io, IDR_FONT_INTER_REG, regularPaths, 13.5f, false);
+    fonts.uiMedium   = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  13.5f, false);
+    fonts.uiHeading  = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  16.0f, false);
+    fonts.uiSmall    = loadWin32RcDataFont(io, IDR_FONT_INTER_REG, regularPaths, 12.0f, false);
+    fonts.uiSmallMed = loadWin32RcDataFont(io, IDR_FONT_INTER_MED, mediumPaths,  11.5f, false);
+    fonts.mono       = loadWin32RcDataFont(io, IDR_FONT_JETBRAINS, monoPaths,    12.0f, true);
+    fonts.monoSmall  = loadWin32RcDataFont(io, IDR_FONT_JETBRAINS, monoPaths,    11.0f, true);
+#else
     fonts.uiRegular  = loadEmbeddedOrDisk(io, fonts_data::kInterRegularTtf, fonts_data::kInterRegularTtfSize, regularPaths, 13.5f, false);
     fonts.uiMedium   = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  13.5f, false);
     fonts.uiHeading  = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  16.0f, false);
@@ -96,6 +148,7 @@ ThemeFonts ThemeFonts::load() {
     fonts.uiSmallMed = loadEmbeddedOrDisk(io, fonts_data::kInterMediumTtf,  fonts_data::kInterMediumTtfSize,  mediumPaths,  11.5f, false);
     fonts.mono       = loadEmbeddedOrDisk(io, fonts_data::kJetBrainsMonoRegularTtf, fonts_data::kJetBrainsMonoRegularTtfSize, monoPaths, 12.0f, true);
     fonts.monoSmall  = loadEmbeddedOrDisk(io, fonts_data::kJetBrainsMonoRegularTtf, fonts_data::kJetBrainsMonoRegularTtfSize, monoPaths, 11.0f, true);
+#endif
 
     if (!fonts.uiRegular)  fonts.uiRegular  = io.Fonts->AddFontDefault();
     if (!fonts.uiMedium)   fonts.uiMedium   = fonts.uiRegular;

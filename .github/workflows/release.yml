@@ -6,8 +6,11 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: write
+
 jobs:
-  build-app-mingw:
+  verify-linux:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,6 +21,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libsdl2-dev libgl1-mesa-dev g++-mingw-w64-x86-64 file
 
+      - name: Fetch Dear ImGui v1.91.8
+        run: |
+          mkdir -p third_party/imgui/backends
+          git clone --depth 1 --branch v1.91.8 https://github.com/ocornut/imgui.git /tmp/imgui_dl
+          cp /tmp/imgui_dl/*.h /tmp/imgui_dl/*.cpp third_party/imgui/
+          cp /tmp/imgui_dl/backends/imgui_impl_sdl2.* /tmp/imgui_dl/backends/imgui_impl_opengl3.* /tmp/imgui_dl/backends/imgui_impl_win32.* /tmp/imgui_dl/backends/imgui_impl_dx11.* third_party/imgui/backends/
+          rm -rf /tmp/imgui_dl
+
       - name: Run headless DSP tests and performance benchmark
         run: |
           chmod +x scripts/build_linux.sh scripts/build_win32_mingw.sh
@@ -25,28 +36,152 @@ jobs:
           ./build/dsp_tests
           ./build/perf_bench
 
-      - name: Cross-compile standalone Windows executables
+      - name: Verify stripped MinGW cross-compile (zero overlay, zero MinGW DLLs, zero cmd.exe)
         run: |
           bash scripts/build_win32_mingw.sh
           file build/tonebus.exe build/tonebus_driver_install.exe
-          echo "=== tonebus.exe DLLs ==="
-          x86_64-w64-mingw32-objdump -p build/tonebus.exe | grep "DLL Name"
-          echo "=== tonebus_driver_install.exe DLLs ==="
-          x86_64-w64-mingw32-objdump -p build/tonebus_driver_install.exe | grep "DLL Name"
-
-      - name: Fail if any MinGW runtime DLL leaked
-        run: |
           for exe in build/tonebus.exe build/tonebus_driver_install.exe; do
+            x86_64-w64-mingw32-objdump -p "$exe" | grep "DLL Name"
             if x86_64-w64-mingw32-objdump -p "$exe" | grep -Eiq "libstdc\+\+|libgcc_s|libwinpthread|d3dcompiler_43"; then
               echo "ERROR: non-system runtime DLL dependency found in $exe"
               exit 1
             fi
           done
 
-      - name: Upload Windows app bundle
+  build-windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch Dear ImGui v1.91.8
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "third_party\imgui\backends" | Out-Null
+          git clone --depth 1 --branch v1.91.8 https://github.com/ocornut/imgui.git "$env:TEMP\imgui_dl"
+          Copy-Item "$env:TEMP\imgui_dl\*.h","$env:TEMP\imgui_dl\*.cpp" "third_party\imgui\" -Force
+          Copy-Item "$env:TEMP\imgui_dl\backends\imgui_impl_win32.*","$env:TEMP\imgui_dl\backends\imgui_impl_dx11.*" "third_party\imgui\backends\" -Force
+          Remove-Item "$env:TEMP\imgui_dl" -Recurse -Force
+
+      - name: Compile resources, ImGui, miniaudio, DSP, tonebus.exe & tonebus_driver_install.exe (MSVC)
+        shell: pwsh
+        run: |
+          $objDir = "build\msvc_obj"
+          New-Item -ItemType Directory -Force -Path $objDir, "build" | Out-Null
+
+          Write-Host "[MSVC rc] tonebus.rc"
+          & rc.exe /nologo /I . /I src\platform "/fo$objDir\tonebus.res" src\platform\tonebus.rc
+          if ($LASTEXITCODE -ne 0) { throw "rc tonebus.rc failed" }
+
+          Write-Host "[MSVC rc] driver_install.rc"
+          & rc.exe /nologo /I . /I src\driver_installer "/fo$objDir\driver_install.res" src\driver_installer\driver_install.rc
+          if ($LASTEXITCODE -ne 0) { throw "rc driver_install.rc failed" }
+
+          Write-Host "[MSVC cl] miniaudio.c"
+          & cl.exe /nologo /O2 /MT /DNDEBUG /DMA_ENABLE_ONLY_SPECIFIC_BACKENDS /DMA_ENABLE_WASAPI /I third_party\miniaudio /c third_party\miniaudio\miniaudio.c "/Fo$objDir\miniaudio.obj"
+          if ($LASTEXITCODE -ne 0) { throw "miniaudio.c compile failed" }
+
+          $imguiFlags = @("/nologo", "/std:c++17", "/O2", "/MT", "/EHsc", "/DNDEBUG", "/DNOMINMAX", "/Ithird_party\imgui", "/Ithird_party\imgui\backends")
+          foreach ($f in @("imgui", "imgui_draw", "imgui_tables", "imgui_widgets")) {
+            & cl.exe @imguiFlags /c "third_party\imgui\$f.cpp" "/Fo$objDir\$f.obj"
+            if ($LASTEXITCODE -ne 0) { throw "$f.cpp failed" }
+          }
+          foreach ($b in @("imgui_impl_win32", "imgui_impl_dx11")) {
+            & cl.exe @imguiFlags /c "third_party\imgui\backends\$b.cpp" "/Fo$objDir\$b.obj"
+            if ($LASTEXITCODE -ne 0) { throw "$b.cpp failed" }
+          }
+
+          Write-Host "[MSVC cl] stretch_wrap.cpp"
+          & cl.exe /nologo /std:c++17 /O2 /MT /EHsc /DNDEBUG /DNOMINMAX /I src /I third_party\signalsmith-stretch /c src\engine\stretch_wrap.cpp "/Fo$objDir\stretch_wrap.obj"
+          if ($LASTEXITCODE -ne 0) { throw "stretch_wrap.cpp failed" }
+
+          $appFlags = @(
+            "/nologo", "/std:c++17", "/O2", "/MT", "/EHsc", "/W3", "/DNDEBUG",
+            "/DNOMINMAX", "/D_CRT_SECURE_NO_WARNINGS", "/DWIN32_LEAN_AND_MEAN",
+            "/Isrc", "/Ithird_party\imgui", "/Ithird_party\imgui\backends",
+            "/Ithird_party\miniaudio", "/Ithird_party\json"
+          )
+          $appSrcs = @(
+            "src\core\config_store.cpp",
+            "src\engine\dsp_chain.cpp",
+            "src\engine\clip_loader.cpp",
+            "src\engine\soundboard_mixer.cpp",
+            "src\engine\audio_engine.cpp",
+            "src\engine\perf_bench.cpp",
+            "src\ui\theme.cpp",
+            "src\ui\icons.cpp",
+            "src\ui\widgets.cpp",
+            "src\ui\app_ui.cpp",
+            "src\platform\driver_mgr.cpp",
+            "src\platform\win32_hotkeys.cpp",
+            "src\platform\win32_main.cpp"
+          )
+          $appObjs = @()
+          foreach ($s in $appSrcs) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($s)
+            $obj = "$objDir\$name.obj"
+            & cl.exe @appFlags /c $s "/Fo$obj"
+            if ($LASTEXITCODE -ne 0) { throw "$s compile failed" }
+            $appObjs += $obj
+          }
+
+          $cachedObjs = @(
+            "$objDir\tonebus.res",
+            "$objDir\imgui.obj", "$objDir\imgui_draw.obj", "$objDir\imgui_tables.obj", "$objDir\imgui_widgets.obj",
+            "$objDir\imgui_impl_win32.obj", "$objDir\imgui_impl_dx11.obj",
+            "$objDir\miniaudio.obj", "$objDir\stretch_wrap.obj"
+          )
+
+          Write-Host "[MSVC link] tonebus.exe"
+          & link.exe /NOLOGO /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /OUT:build\tonebus.exe `
+            @appObjs @cachedObjs `
+            d3d11.lib dxgi.lib d3dcompiler.lib gdi32.lib dwmapi.lib ole32.lib uuid.lib comdlg32.lib shell32.lib advapi32.lib winmm.lib psapi.lib user32.lib
+          if ($LASTEXITCODE -ne 0) { throw "link tonebus.exe failed" }
+
+          Write-Host "[MSVC cl/link] tonebus_driver_install.exe"
+          & cl.exe /nologo /std:c++17 /O2 /MT /EHsc /W3 /DNDEBUG /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I src /c src\driver_installer\main.cpp "/Fo$objDir\driver_installer_main.obj"
+          if ($LASTEXITCODE -ne 0) { throw "driver_installer/main.cpp compile failed" }
+          & link.exe /NOLOGO /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /OUT:build\tonebus_driver_install.exe `
+            "$objDir\driver_installer_main.obj" "$objDir\driver_install.res" `
+            setupapi.lib crypt32.lib advapi32.lib shell32.lib user32.lib
+          if ($LASTEXITCODE -ne 0) { throw "link tonebus_driver_install.exe failed" }
+
+      - name: Verify PE hygiene (zero overlay, zero cmd.exe, UCRT/system DLLs only) and run --bench
+        shell: pwsh
+        run: |
+          python -c @"
+          import struct, sys
+          for i, p in enumerate(['build/tonebus.exe', 'build/tonebus_driver_install.exe']):
+              raw = open(p, 'rb').read()
+              e = struct.unpack_from('<I', raw, 0x3C)[0]
+              n = struct.unpack_from('<H', raw, e + 6)[0]
+              opt = struct.unpack_from('<H', raw, e + 20)[0]
+              so = e + 24 + opt
+              end = max(struct.unpack_from('<II', raw, so + j*40 + 16)[0] + struct.unpack_from('<II', raw, so + j*40 + 16)[1] for j in range(n))
+              ov = len(raw) - end
+              print(f'PE_CHECK {p}: size={len(raw)} end={end} overlay={ov}')
+              assert ov == 0, f'Non-zero overlay in {p}: {ov}'
+              if i == 0:
+                  low = raw.lower()
+                  assert b'cmd.exe' not in low and 'cmd.exe'.encode('utf-16le').lower() not in low, 'cmd.exe found!'
+                  print('CMD_CHECK tonebus.exe: CLEAN')
+          "@
+          if ($LASTEXITCODE -ne 0) { throw "PE hygiene check failed" }
+          & dumpbin.exe /dependents build\tonebus.exe
+          & dumpbin.exe /dependents build\tonebus_driver_install.exe
+          Write-Host "=== Running tonebus.exe --bench ==="
+          & build\tonebus.exe --bench | Out-Host
+          if (Test-Path "build\tonebus_bench.txt") { Get-Content "build\tonebus_bench.txt" }
+
+      - name: Upload native MSVC Windows binaries
         uses: actions/upload-artifact@v4
         with:
-          name: tonebus-win64-app
+          name: tonebus-win64-msvc
           path: |
             build/tonebus.exe
             build/tonebus_driver_install.exe
@@ -57,14 +192,14 @@ jobs:
   build-driver:
     uses: ./.github/workflows/build-driver.yml
 
-  package-release:
-    needs: [build-app-mingw, build-driver]
+  publish-release:
+    needs: [verify-linux, build-windows-msvc, build-driver]
     runs-on: ubuntu-latest
     steps:
-      - name: Download app artifact
+      - name: Download MSVC Windows binaries
         uses: actions/download-artifact@v4
         with:
-          name: tonebus-win64-app
+          name: tonebus-win64-msvc
           path: release_pkg
 
       - name: Download test-signed driver artifact
@@ -73,14 +208,33 @@ jobs:
           name: tonebus-driver-x64-testsigned
           path: release_driver
 
-      - name: Assemble release zip
+      - name: Package zip and SHA256SUMS.txt
         run: |
           mkdir -p release_pkg/driver
           unzip -q release_driver/tonebus-driver-x64-testsigned.zip -d release_pkg/driver
           (cd release_pkg && zip -r ../tonebus-win64-release.zip .)
+          cp release_pkg/tonebus.exe tonebus.exe
+          cp release_pkg/tonebus_driver_install.exe tonebus_driver_install.exe
+          sha256sum tonebus.exe tonebus_driver_install.exe tonebus-win64-release.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Upload combined release artifact
         uses: actions/upload-artifact@v4
         with:
           name: tonebus-win64-release
-          path: tonebus-win64-release.zip
+          path: |
+            tonebus.exe
+            tonebus_driver_install.exe
+            tonebus-win64-release.zip
+            SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            tonebus.exe
+            tonebus_driver_install.exe
+            tonebus-win64-release.zip
+            SHA256SUMS.txt
