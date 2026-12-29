@@ -71,7 +71,7 @@ public:
             m_available -= drop;
         }
 
-        const ULONG firstChunk = min(byteCount, m_capacity - m_writePos);
+        const ULONG firstChunk = TbMin(byteCount, m_capacity - m_writePos);
         RtlCopyMemory(m_buffer + m_writePos, src, firstChunk);
         const ULONG secondChunk = byteCount - firstChunk;
         if (secondChunk > 0) {
@@ -93,9 +93,9 @@ public:
         KIRQL irql;
         KeAcquireSpinLock(&m_lock, &irql);
 
-        const ULONG toRead = min(byteCount, m_available);
+        const ULONG toRead = TbMin(byteCount, m_available);
         if (toRead > 0) {
-            const ULONG firstChunk = min(toRead, m_capacity - m_readPos);
+            const ULONG firstChunk = TbMin(toRead, m_capacity - m_readPos);
             RtlCopyMemory(dst, m_buffer + m_readPos, firstChunk);
             const ULONG secondChunk = toRead - firstChunk;
             if (secondChunk > 0) {

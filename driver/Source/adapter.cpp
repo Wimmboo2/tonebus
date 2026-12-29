@@ -10,7 +10,7 @@ TonebusKernelRingBuffer g_ringBuffer;
 NTSTATUS InstallSubdevice(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_opt_ PIRP Irp,
-    _In_ PWSTR Name,
+    _In_ PCWSTR Name,
     _In_ REFGUID PortClassId,
     _In_ BOOLEAN IsTopology,
     _In_ BOOLEAN IsCapture) {

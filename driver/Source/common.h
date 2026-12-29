@@ -21,3 +21,6 @@ constexpr ULONG kTonebusMinRate = 44100;
 constexpr ULONG kTonebusMaxRate = 48000;
 constexpr ULONG kTonebusChannels = 2;
 constexpr ULONG kTonebusRingBytes = 48000 * 2 * 4 * 2;  // ~2 s of stereo 32-bit float @ 48 kHz
+
+inline ULONG TbMin(ULONG a, ULONG b) { return a < b ? a : b; }
+inline ULONG TbMax(ULONG a, ULONG b) { return a > b ? a : b; }

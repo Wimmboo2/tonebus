@@ -37,50 +37,75 @@ jobs:
         run: |
           $wdkRoot = (Resolve-Path "driver\packages\Microsoft.Windows.WDK.x64\c").Path
           $sdkRoot = (Resolve-Path "driver\packages\Microsoft.Windows.SDK.CPP\c").Path
-          $sdkVer = (Get-ChildItem "$wdkRoot\Include" -Directory | Sort-Object Name -Descending | Select-Object -First 1).Name
-          Write-Host "WDK Include version: $sdkVer"
+          $sdkX64Root = (Resolve-Path "driver\packages\Microsoft.Windows.SDK.CPP.x64\c" -ErrorAction SilentlyContinue).Path
+          $wdkVer = (Get-ChildItem "$wdkRoot\Include" -Directory | Where-Object { $_.Name -match '^10\.' } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          $sdkVer = (Get-ChildItem "$sdkRoot\Include" -Directory | Where-Object { $_.Name -match '^10\.' } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          Write-Host "WDK Include ver: $wdkVer | SDK Include ver: $sdkVer"
 
-          $incKm = "$wdkRoot\Include\$sdkVer\km"
-          $incKmCrt = "$wdkRoot\Include\$sdkVer\km\crt"
-          $incSharedWdk = "$wdkRoot\Include\$sdkVer\shared"
-          $incSharedSdk = "$sdkRoot\Include\$sdkVer\shared"
-          $incUcrt = "$sdkRoot\Include\$sdkVer\ucrt"
-          $libKm = "$wdkRoot\Lib\$sdkVer\km\x64"
+          $incArgs = @()
+          foreach ($inc in @(
+            "$wdkRoot\Include\$wdkVer\km",
+            "$wdkRoot\Include\$wdkVer\km\crt",
+            "$wdkRoot\Include\$wdkVer\shared",
+            "$sdkRoot\Include\$sdkVer\shared",
+            "$sdkRoot\Include\$sdkVer\km",
+            "driver\Source"
+          )) {
+            if (Test-Path $inc) { $incArgs += "/I$inc" }
+          }
 
+          $libKm = "$wdkRoot\Lib\$wdkVer\km\x64"
           $objDir = "driver\build\obj"
           $outDir = "driver\build\Release\x64"
           New-Item -ItemType Directory -Force -Path $objDir, $outDir | Out-Null
 
           $cflags = @(
-            "/nologo", "/kernel", "/O2", "/Oi", "/W3", "/GS", "/Gz", "/Zp8",
+            "/nologo", "/kernel", "/std:c++17", "/O2", "/Oi", "/W3", "/GS", "/Gz", "/Zp8",
             "/EHs-c-", "/GR-", "/Zc:wchar_t", "/Zc:forScope",
             "/D_AMD64_", "/DAMD64", "/D_WIN64", "/DPOOL_NX_OPTIN=1",
-            "/D_WIN32_WINNT=0x0A00", "/DNTDDI_VERSION=0x0A00000B",
-            "/I$incKm", "/I$incKmCrt", "/I$incSharedWdk", "/I$incSharedSdk", "/I$incUcrt",
-            "/Idriver\Source"
-          )
+            "/D_WIN32_WINNT=0x0A00", "/DNTDDI_VERSION=0x0A00000B"
+          ) + $incArgs
 
           foreach ($src in @("adapter.cpp", "miniport_topology.cpp", "miniport_wavert.cpp")) {
             Write-Host "[WDK cl] $src"
-            & cl.exe @cflags /c "driver\Source\$src" "/Fo$objDir\$($src -replace '\.cpp$','.obj')"
-            if ($LASTEXITCODE -ne 0) { throw "Failed compiling $src (exit $LASTEXITCODE)" }
+            $out = & cl.exe @cflags /c "driver\Source\$src" "/Fo$objDir\$($src -replace '\.cpp$','.obj')" 2>&1
+            $out | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) {
+              $errSummary = ($out | Where-Object { $_ -match "error " } | Select-Object -First 8) -join " | "
+              Write-Host "::error title=cl $src::$errSummary"
+              throw "Failed compiling $src (exit $LASTEXITCODE)"
+            }
+          }
+
+          $libArgs = @("/LIBPATH:$libKm")
+          if ($sdkX64Root -and (Test-Path "$sdkX64Root\Lib\$sdkVer\um\x64")) {
+            $libArgs += "/LIBPATH:$sdkX64Root\Lib\$sdkVer\um\x64"
+          }
+          $libs = @("portcls.lib", "stdunk.lib", "ntoskrnl.lib", "hal.lib", "BufferOverflowFastFailK.lib")
+          foreach ($optLib in @("ksguid.lib", "wdmsec.lib", "libcntpr.lib")) {
+            if (Test-Path "$libKm\$optLib") { $libs += $optLib }
           }
 
           $linkArgs = @(
             "/NOLOGO", "/DRIVER", "/SUBSYSTEM:NATIVE,10.00",
             "/ENTRY:GsDriverEntry", "/NODEFAULTLIB",
             "/OPT:REF", "/OPT:ICF", "/INTEGRITYCHECK", "/RELEASE",
-            "/DYNAMICBASE", "/NXCOMPAT", "/MACHINE:X64",
-            "/LIBPATH:$libKm",
+            "/DYNAMICBASE", "/NXCOMPAT", "/MACHINE:X64"
+          ) + $libArgs + @(
             "/OUT:$outDir\TonebusAudio.sys",
             "$objDir\adapter.obj",
             "$objDir\miniport_topology.obj",
-            "$objDir\miniport_wavert.obj",
-            "portcls.lib", "stdunk.lib", "ntoskrnl.lib", "hal.lib", "BufferOverflowFastFailK.lib"
-          )
-          Write-Host "[WDK link] TonebusAudio.sys"
-          & link.exe @linkArgs
-          if ($LASTEXITCODE -ne 0) { throw "Failed linking TonebusAudio.sys (exit $LASTEXITCODE)" }
+            "$objDir\miniport_wavert.obj"
+          ) + $libs
+
+          Write-Host "[WDK link] TonebusAudio.sys ($($libs -join ', '))"
+          $lout = & link.exe @linkArgs 2>&1
+          $lout | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $errSummary = ($lout | Where-Object { $_ -match "error " } | Select-Object -First 8) -join " | "
+            Write-Host "::error title=link TonebusAudio.sys::$errSummary"
+            throw "Failed linking TonebusAudio.sys (exit $LASTEXITCODE)"
+          }
           Get-Item "$outDir\TonebusAudio.sys" | Format-List Name, Length
 
       - name: Stage INF, generate catalog with Inf2Cat, and test-sign

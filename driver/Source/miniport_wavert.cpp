@@ -142,7 +142,7 @@ STDMETHODIMP CTonebusWaveRTStream::AllocateAudioBuffer(
     ULONG RequestedSize, PMDL* AudioBufferMdl, ULONG* ActualSize, ULONG* OffsetFromFirstPage, MEMORY_CACHING_TYPE* CacheType) {
     if (!AudioBufferMdl || !ActualSize || !OffsetFromFirstPage || !CacheType) return STATUS_INVALID_PARAMETER;
     const ULONG aligned = (RequestedSize + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-    m_dmaSize = max(aligned, static_cast<ULONG>(PAGE_SIZE));
+    m_dmaSize = TbMax(aligned, static_cast<ULONG>(PAGE_SIZE));
     m_dmaBuf = static_cast<PUCHAR>(ExAllocatePool2(POOL_FLAG_NON_PAGED, m_dmaSize, TONEBUS_POOL_TAG));
     if (!m_dmaBuf) return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(m_dmaBuf, m_dmaSize);
@@ -231,8 +231,8 @@ VOID CTonebusWaveRTStream::OnTimerTick() {
 
     // 10 ms frame chunk transferred cleanly between render and capture via kernel ring buffer.
     const ULONG frames = m_sampleRate / 100;
-    const ULONG bytes = min(frames * m_bytesPerFrame, m_dmaSize);
-    const ULONG first = min(bytes, m_dmaSize - m_dmaPos);
+    const ULONG bytes = TbMin(frames * m_bytesPerFrame, m_dmaSize);
+    const ULONG first = TbMin(bytes, m_dmaSize - m_dmaPos);
     const ULONG second = bytes - first;
 
     if (m_capture) {
